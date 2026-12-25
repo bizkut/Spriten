@@ -50,7 +50,7 @@ def _request(
 ) -> dict[str, Any]:
     cfg = load_config()
     try:
-        with httpx.Client(base_url=cfg.base_url, timeout=60.0) as client:
+        with httpx.Client(base_url=cfg.base_url, timeout=240.0) as client:
             resp = client.request(method, path, params=params, json=json_body)
     except httpx.HTTPError:
         return _dep_error()
@@ -394,6 +394,280 @@ def export_character_package(
     if animations is not None:
         body["animations"] = animations
     return _request("POST", f"/v1/sprites/{spriteId}/package", json_body=body)
+
+
+# --- tiles -------------------------------------------------------------
+@mcp.tool()
+def generate_tile(
+    projectId: str,
+    prompt: str,
+    projection: str | None = None,
+    kind: str | None = None,
+    size: str | None = None,
+    seamless: bool | None = None,
+    name: str | None = None,
+    packId: str | None = None,
+    packName: str | None = None,
+    seed: int | None = None,
+    variantCount: int | None = None,
+):
+    """Generate a style-locked tile (seamless top-down or 2:1 isometric diamond) into a tile pack."""
+    body: dict[str, Any] = {"projectId": projectId, "prompt": prompt}
+    for key, value in (
+        ("projection", projection),
+        ("kind", kind),
+        ("size", size),
+        ("seamless", seamless),
+        ("name", name),
+        ("packId", packId),
+        ("packName", packName),
+        ("seed", seed),
+        ("variantCount", variantCount),
+    ):
+        if value is not None:
+            body[key] = value
+    return _request("POST", "/v1/tile-packs/generate", json_body=body)
+
+
+@mcp.tool()
+def list_tile_packs(projectId: str | None = None):
+    """List built-in style material tile packs and custom generated packs."""
+    params = {"projectId": projectId} if projectId else None
+    return _request("GET", "/v1/tile-packs", params=params)
+
+
+# --- maps --------------------------------------------------------------
+@mcp.tool()
+def create_map(
+    projectId: str,
+    width: int,
+    height: int,
+    name: str | None = None,
+    layout: str | None = None,
+    method: str | None = None,
+    seed: int | None = None,
+    prompt: str | None = None,
+    packId: str | None = None,
+):
+    """Deterministically compose a map (layers ground/decor/overlay/collision + preview)."""
+    body: dict[str, Any] = {"projectId": projectId, "width": width, "height": height}
+    for key, value in (
+        ("name", name),
+        ("layout", layout),
+        ("method", method),
+        ("seed", seed),
+        ("prompt", prompt),
+        ("packId", packId),
+    ):
+        if value is not None:
+            body[key] = value
+    return _request("POST", "/v1/maps", json_body=body)
+
+
+@mcp.tool()
+def list_maps(projectId: str | None = None):
+    """List maps (optionally for one project)."""
+    params = {"projectId": projectId} if projectId else None
+    return _request("GET", "/v1/maps", params=params)
+
+
+@mcp.tool()
+def get_map(mapId: str):
+    """Get a map with layers, tileset entries and an inline preview PNG."""
+    res = _request("GET", f"/v1/maps/{mapId}")
+    return _with_image(res, "preview")
+
+
+@mcp.tool()
+def update_map(
+    mapId: str,
+    name: str | None = None,
+    prompt: str | None = None,
+    layers: dict[str, Any] | None = None,
+):
+    """Update map name, prompt or layers (ground/decor/overlay/collision)."""
+    body: dict[str, Any] = {}
+    if name is not None:
+        body["name"] = name
+    if prompt is not None:
+        body["prompt"] = prompt
+    if layers is not None:
+        body["layers"] = layers
+    return _request("PATCH", f"/v1/maps/{mapId}", json_body=body)
+
+
+@mcp.tool()
+def edit_map(
+    mapId: str,
+    instruction: str | None = None,
+    x: int | None = None,
+    y: int | None = None,
+    width: int | None = None,
+    height: int | None = None,
+):
+    """Re-plan a region of a map deterministically (optionally with an instruction)."""
+    body: dict[str, Any] = {}
+    for key, value in (
+        ("instruction", instruction),
+        ("x", x),
+        ("y", y),
+        ("width", width),
+        ("height", height),
+    ):
+        if value is not None:
+            body[key] = value
+    return _request("POST", f"/v1/maps/{mapId}/ai-edit", json_body=body)
+
+
+@mcp.tool()
+def delete_map(mapId: str):
+    """Delete a map and its generated files."""
+    return _request("DELETE", f"/v1/maps/{mapId}")
+
+
+@mcp.tool()
+def export_map(mapId: str, format: str = "json"):
+    """Export a map as json, tmx or godot (TileSet .tres + tileset.png + map.json)."""
+    return _request("GET", f"/v1/maps/{mapId}/export/{format}")
+
+
+# --- VFX ---------------------------------------------------------------
+@mcp.tool()
+def list_vfx_presets():
+    """List the 43 procedural VFX presets (flame, ember, smoke, rune, splash, ...)."""
+    return _request("GET", "/v1/vfx/presets")
+
+
+@mcp.tool()
+def get_vfx_capabilities():
+    """VFX renderer capabilities: families, sizes, frames, WebM alpha, Godot billboard."""
+    return _request("GET", "/v1/vfx/capabilities")
+
+
+@mcp.tool()
+def create_vfx(
+    preset: str,
+    projectId: str | None = None,
+    size: int | None = None,
+    frameCount: int | None = None,
+    fps: int | None = None,
+    loop: bool | None = None,
+    seed: int | None = None,
+    colors: list[str] | None = None,
+):
+    """Render a procedural VFX effect: PNG sequence, sheet, VP9-alpha WebM, ZIP, Godot billboard."""
+    body: dict[str, Any] = {"preset": preset}
+    for key, value in (
+        ("projectId", projectId),
+        ("size", size),
+        ("frameCount", frameCount),
+        ("fps", fps),
+        ("loop", loop),
+        ("seed", seed),
+        ("colors", colors),
+    ):
+        if value is not None:
+            body[key] = value
+    return _request("POST", "/v1/vfx", json_body=body)
+
+
+@mcp.tool()
+def get_vfx(vfxId: str):
+    """Get a VFX effect (with inline sheet PNG) and frame/webm/zip/godot links."""
+    res = _request("GET", f"/v1/vfx/{vfxId}")
+    return _with_image(res, "sheet")
+
+
+@mcp.tool()
+def list_vfx(projectId: str | None = None):
+    """List rendered VFX effects."""
+    params = {"projectId": projectId} if projectId else None
+    return _request("GET", "/v1/vfx", params=params)
+
+
+# --- music -------------------------------------------------------------
+@mcp.tool()
+def generate_music(
+    projectId: str,
+    prompt: str,
+    loop: bool = False,
+    bars: int | None = None,
+    bpm: float | None = None,
+    key: str | None = None,
+    durationSeconds: float | None = None,
+    seed: int | None = None,
+    requestId: str | None = None,
+    webhookUrl: str | None = None,
+):
+    """Start an async music job (procedural synth). Poll get_music."""
+    body: dict[str, Any] = {"projectId": projectId, "prompt": prompt, "loop": loop}
+    for k, val in (
+        ("bars", bars),
+        ("bpm", bpm),
+        ("key", key),
+        ("durationSeconds", durationSeconds),
+        ("seed", seed),
+        ("requestId", requestId),
+        ("webhookUrl", webhookUrl),
+    ):
+        if val is not None:
+            body[k] = val
+    return _request("POST", "/v1/music", json_body=body)
+
+
+@mcp.tool()
+def get_music(musicId: str):
+    """Poll a music job: status, formats (wav/flac/ogg), loop seam metrics."""
+    return _request("GET", f"/v1/music/{musicId}")
+
+
+@mcp.tool()
+def list_music(projectId: str | None = None):
+    """List music tracks (optionally for one project)."""
+    params = {"projectId": projectId} if projectId else None
+    return _request("GET", "/v1/music", params=params)
+
+
+@mcp.tool()
+def download_music(musicId: str, format: str = "wav"):
+    """Get download path/url/size for a music track (format=wav|flac|ogg)."""
+    fmt = (format or "wav").lower()
+    if fmt not in ("wav", "flac", "ogg"):
+        return {
+            "statusCode": 400,
+            "code": "VALIDATION_FAILED",
+            "message": "invalid `format`: must be one of: wav, flac, ogg",
+            "hint": {"action": "fix", "details": {"field": "format", "reason": "must be one of: wav, flac, ogg"}},
+        }
+    res = _request("GET", f"/v1/music/{musicId}")
+    if not isinstance(res, dict) or "formats" not in res:
+        return res
+    if res.get("status") != "succeeded":
+        return {
+            "statusCode": 409,
+            "code": "RESOURCE_NOT_FOUND",
+            "message": f"music file not ready (status: {res.get('status')})",
+            "hint": {"action": "poll", "details": {"musicId": musicId}},
+        }
+    ref = (res.get("formats") or {}).get(fmt)
+    if not ref:
+        return {
+            "statusCode": 404,
+            "code": "RESOURCE_NOT_FOUND",
+            "message": f"music format not available: {fmt}",
+            "hint": {"action": "fix"},
+        }
+    return {
+        "musicId": musicId,
+        "format": fmt,
+        "fileName": ref.get("fileName") or f"{musicId}.{fmt}",
+        "path": ref.get("path"),
+        "url": ref.get("url"),
+        "sizeBytes": ref.get("sizeBytes"),
+        "contentType": {"wav": "audio/wav", "flac": "audio/flac", "ogg": "audio/ogg"}[fmt],
+        "loop": res.get("loop"),
+        "loopSeam": res.get("loopSeam"),
+    }
 
 
 # --- generic API bridge ------------------------------------------------

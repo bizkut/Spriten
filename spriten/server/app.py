@@ -191,15 +191,100 @@ def create_app(
     ) -> dict[str, Any]:
         return svc(request).export_character_package(sprite_id, payload)
 
+    # -- tiles (Phase 3) -------------------------------------------------
+    @app.post("/v1/tile-packs/generate")
+    def generate_tile(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).generate_tile(payload)
+
+    @app.get("/v1/tile-packs")
+    def list_tile_packs(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_tile_packs(projectId)
+
+    # -- maps (Phase 3) --------------------------------------------------
+    @app.post("/v1/maps", status_code=201)
+    def create_map(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).create_map(payload)
+
+    @app.get("/v1/maps")
+    def list_maps(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_maps(projectId)
+
+    @app.get("/v1/maps/{map_id}")
+    def get_map(request: Request, map_id: str) -> dict[str, Any]:
+        return svc(request).get_map(map_id)
+
+    @app.patch("/v1/maps/{map_id}")
+    def update_map(request: Request, map_id: str, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).update_map(map_id, payload)
+
+    @app.delete("/v1/maps/{map_id}")
+    def delete_map(request: Request, map_id: str) -> dict[str, Any]:
+        return svc(request).delete_map(map_id)
+
+    @app.post("/v1/maps/{map_id}/ai-edit")
+    def edit_map(request: Request, map_id: str, payload: Any = Body(default={})) -> dict[str, Any]:
+        return svc(request).edit_map(map_id, payload)
+
+    @app.get("/v1/maps/{map_id}/export/{format}")
+    def export_map(request: Request, map_id: str, format: str) -> dict[str, Any]:
+        return svc(request).export_map(map_id, format)
+
+    # -- VFX (Phase 3) ---------------------------------------------------
+    @app.get("/v1/vfx/presets")
+    def list_vfx_presets(request: Request) -> dict[str, Any]:
+        return svc(request).list_vfx_presets()
+
+    @app.get("/v1/vfx/capabilities")
+    def get_vfx_capabilities(request: Request) -> dict[str, Any]:
+        return svc(request).get_vfx_capabilities()
+
+    @app.post("/v1/vfx")
+    def create_vfx(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).create_vfx(payload)
+
+    @app.get("/v1/vfx")
+    def list_vfx(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_vfx(projectId)
+
+    @app.get("/v1/vfx/{vfx_id}")
+    def get_vfx(request: Request, vfx_id: str) -> dict[str, Any]:
+        return svc(request).get_vfx(vfx_id)
+
+    # -- music (Phase 3) -------------------------------------------------
+    @app.post("/v1/music", status_code=202)
+    def generate_music(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).generate_music(payload)
+
+    @app.get("/v1/music")
+    def list_music(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_music(projectId)
+
+    @app.get("/v1/music/{music_id}")
+    def get_music(request: Request, music_id: str) -> dict[str, Any]:
+        return svc(request).get_music(music_id)
+
+    @app.get("/v1/music/{music_id}/download")
+    def download_music(request: Request, music_id: str, format: str = "wav") -> FileResponse:
+        info = svc(request).download_music(music_id, format)
+        return FileResponse(info["path"], media_type=info["contentType"], filename=info["fileName"])
+
     @app.get("/files/{rel_path:path}")
     def files(request: Request, rel_path: str) -> FileResponse:
         store: Store = request.app.state.service.store
-        allowed_root = (store.root / "projects").resolve()
+        allowed_roots = [
+            (store.root / name).resolve() for name in ("projects", "music", "tiles", "vfx")
+        ]
         target = (store.root / rel_path).resolve()
-        try:
-            target.relative_to(allowed_root)
-        except ValueError as exc:
-            raise APIError("RESOURCE_NOT_FOUND", "file not found") from exc
+        allowed = False
+        for allowed_root in allowed_roots:
+            try:
+                target.relative_to(allowed_root)
+                allowed = True
+                break
+            except ValueError:
+                continue
+        if not allowed:
+            raise APIError("RESOURCE_NOT_FOUND", "file not found")
         if not target.is_file():
             raise APIError("RESOURCE_NOT_FOUND", f"file not found: {rel_path}")
         media, _ = mimetypes.guess_type(str(target))

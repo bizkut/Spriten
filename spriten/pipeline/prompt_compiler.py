@@ -60,6 +60,46 @@ def compile_sprite_prompt(
     return ", ".join(parts) + "."
 
 
+def compile_tile_prompt(
+    subject: str,
+    *,
+    kind: str,
+    projection: str,
+    seamless: bool,
+    art_style: str,
+    palette: list[str] | None = None,
+    style_block: str | None = None,
+) -> str:
+    """Prompt for a seamless tileable texture or a transparent tile object."""
+    parts = []
+    if style_block:
+        parts.append(f"Style lock: {style_block}")
+    parts.append(ART_STYLE_HINTS[art_style])
+    subj = subject.strip()
+    if seamless:
+        parts += [
+            f"seamless tileable {kind} ground texture for a 2D game: {subj}",
+            "flat top-down orthographic view straight from above",
+            "the pattern fills the entire square image edge to edge with a uniform repeating surface",
+            "no border, no frame, no vignette, no text, no logo, no centered object",
+            "even lighting with no directional shadow",
+        ]
+        if projection == "isometric":
+            parts.append("a flat repeating ground pattern that can be projected onto isometric ground")
+    else:
+        parts += [
+            f"a single game tile object: {subj}",
+            VIEW_ANGLE_HINTS["top_down"],
+            "centered, isolated on a plain solid pure white background",
+            "no cast shadow, no ground plane, no border, no text",
+            resolution_hint("64x64"),
+        ]
+    if palette:
+        parts.append("limited color palette: " + ", ".join(palette))
+    parts.append("The image tool saves the image automatically; do not copy, re-encode or base64 it.")
+    return ". ".join(parts) + "."
+
+
 def compile_pack_prompt(
     subject: str,
     *,

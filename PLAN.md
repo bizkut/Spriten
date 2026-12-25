@@ -224,6 +224,9 @@ changes output deterministically.
    crossfade seam; export FLAC (Sprixen parity) + WAV/OGG + loop metadata, download
    endpoint. Tools `generate_music`, `get_music`, `list_music`, `download_music`;
    optional `webhookUrl` (`music.completed|failed`).
+   **Implemented deviation (2026-12-25):** user directive "skip local LLM" —
+   music uses a deterministic procedural synth engine (no model) behind the same
+   job/loop/export API; ACE-Step 1.5 MLX is not executed (`aceStepAvailable=false`).
 4. VFX (`pipeline/vfx.py`): procedural particle/sheet renderer presets (flame,
    ember, smoke, spark, leaf, rune, dust, splash, …; catalogue matching Sprixen's
    ~43 families), transparent WebM (VP9 alpha) + PNG sequence + ZIP + Godot 3D
@@ -357,4 +360,46 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
     return `FEATURE_DISABLED` (use `generate_animation`); Codex adapter now passes
     `-c daybreak=false` (`[codex] daybreak=false`) because the user's global Codex
     config enables Daybreak, which is unavailable for `gpt-6.1-terra`.
-- Next: Phase 3 — tiles, maps, music, VFX.
+- Phase 3 implemented + verified (see `var/phase3-gate.json`):
+  - Tiles (`pipeline/tile.py`, `server/tile_api.py`): `generate_tile` is
+    style-locked (requires `projectId`; prompt includes style bible block + project
+    palette; `kind` ground/feature/object; `projection` top_down/isometric).
+    Seamless ground = downscale → palette lock → offset-wrap + center cross-fade →
+    seam metrics (edge diff vs interior diff, `ok`) → mirror fallback; isometric =
+    seamless top-down square → exact 2:1 diamond (64×32 / 128×64, mask exact,
+    transparent outside, wraps in source space); objects = matte/cutout.
+    Deterministic palette-swap/mirror variants; `list_tile_packs` returns custom
+    packs + built-in style material pack (6 tiles derived from style swatches).
+  - Maps (`pipeline/mapgen.py`, `server/map_api.py`): deterministic composer
+    (top_down BSP rooms+corridors, isometric iso_scatter / cellular), layers
+    ground/decor/overlay/collision, connected walkability verified, neighbor-mask
+    variant autotiling, feature placement; preview PNG render (2:1 iso painter
+    order); `create_map`/`list_maps`/`get_map`/`update_map`/`edit_map` (region
+    re-plan keeping largest connected component)/`delete_map`/`export_map`
+    (json round-trip, TMX with 3 layers + collision objectgroup, Godot TileSet
+    `.tres` + atlas + map.json loaded in headless Godot 4.8). Dimensions 1–64.
+  - VFX (`pipeline/vfx.py`, `server/vfx_api.py`): 43 procedural presets across 8
+    families (flame, particles, puff, rune, burst, ring, splash, streak);
+    deterministic RGBA frames, horizontal sheet, VP9 WebM with alpha
+    (`yuva420p` → WebM `alpha_mode=1`, decoded alpha verified), deterministic ZIP,
+    Godot SpriteFrames + AnimatedSprite3D billboard scene (loads headless);
+    `list_vfx_presets`, `get_vfx_capabilities`, `create_vfx`, `get_vfx`, `list_vfx`.
+    AI-drawn VFX deferred to Phase 5.
+  - Music (`engines/music.py`, `pipeline/music.py`, `server/music_api.py`): async
+    job kind `music`; procedural synth (48 kHz stereo, prompt style/key/bpm/seed)
+    → loop = extra tail + bar-boundary trim + equal-power crossfade + 2 ms declick
+    → WAV/FLAC/OGG + loop metadata; `generate_music`, `get_music`, `list_music`,
+    `download_music`, `/v1/music/{id}/download`; `music.completed|failed` webhooks;
+    idempotent `requestId`. **Deviation:** user directive "skip local LLM" —
+    ACE-Step 1.5 MLX was not installed/run; `engine="procedural-synth"`,
+    `aceStepAvailable=false`; the ACE-Step adapter is deferred.
+  - Tests: 40 passed (7 new Phase 3 tests: tile seam/iso pipeline, style-locked
+    tiles + packs, maps + exports + Godot TileSet + round-trip, VFX render/WebM
+    alpha/Godot billboard, 16-bar loop seam + formats, async music service +
+    validation/failure, HTTP Phase 3 routes).
+  - Real MCP gate (`tools/phase3_gate.py`, standalone MCP stdio client): PASS —
+    real Codex style board + style lock → real tiles (top-down 64×64 seam ok,
+    iso 64×32 exact diamond + lattice tiling, object tile) → iso map + edits +
+    JSON/TMX/Godot exports (Godot TileSet loads) → VFX flame VP9 alpha + Godot
+    billboard → 16-bar music loop seam ≤ click threshold + FLAC/WAV/OGG download.
+- Next: Phase 4 — local MLX engine + offline/localOnly.

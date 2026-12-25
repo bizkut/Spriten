@@ -1,9 +1,9 @@
 ---
 name: spriten-local
-description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, and Godot/Phaser/Unity/GameMaker/RPG Maker exports. Tiles, maps, music and VFX arrive in Phase 3."
+description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural VFX, procedural music loops, and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
 ---
 
-# Spriten local (Phase 2)
+# Spriten local (Phase 3)
 
 Local replacement for the Sprixen MCP workflow. No credits: every job runs on the
 configured engine and usage is recorded per engine (`get_status`, `get_usage`).
@@ -13,8 +13,8 @@ configured engine and usage is recorded per engine (`get_status`, `get_usage`).
   `cd /Volumes/Thunder/AI/Spriten && uv run spriten serve`.
 - Generic bridge: `list_api_operations` → `describe_api_operation` → `call_api`
   covers every REST endpoint (including ones not listed as shortcuts).
-- Later-phase params (`packItems` is live now; `chainAnimation`/`chainAnimations`
-  are not) return `FEATURE_DISABLED` with a hint.
+- Later-phase params (`chainAnimation`/`chainAnimations`, animation `quality: premium`)
+  return `FEATURE_DISABLED` with a hint.
 
 ## Step 0 — check status first
 
@@ -153,6 +153,91 @@ each to finish before starting the next.
   - `unity/`, `gamemaker/`, `rpgmaker-mz/`: same atlas + animations manifest.
 - Returns `exportId`, `path`, `url`, `sizeBytes`, `files`, `animations`.
 
+## Step 5 — tiles (style-locked, seamless, isometric)
+
+`generate_tile(projectId, prompt, projection="top_down"|"isometric",
+kind="ground"|"feature"|"object", size?, seamless?, packId?, packName?, name?,
+variantCount=0..4, seed?)` — **synchronous** (~30–60 s real Codex; `projectId` is
+required so the project style bible + palette lock the tile).
+
+- `projection`: `top_down` (square: 16x16, 32x32, 64x64, 128x128, 256x256; default
+  64x64) or `isometric` (2:1 diamond: 32x16, 64x32, 128x64, 256x128; default
+  64x32, exact canvas, transparent outside the diamond, bottom-centre anchored).
+- `kind`: `ground` / `feature` (seamless full-bleed texture; offset-wrap +
+  cross-fade seam fix + palette lock) or `object` (transparent matte cutout,
+  `seamless=false`).
+- Result includes `imagePath`, `imageUrl`, `rawPath`, `palette`, `seam`
+  (`edgeDiff`, `interiorDiff`, `ratio`, `ok`, `method`), `variants` (palette swap /
+  mirror), and for isometric `meta.iso` (`maskExact`, `opaquePixels`).
+- Packs: default `packName="Custom tiles"` (appends to the project's pack); pass
+  `packId` to add to an existing pack.
+- `list_tile_packs(projectId)` returns custom packs plus a built-in
+  `builtin:<projectId>:materials` pack (6 style-material ground tiles, 64×64)
+  when the project style is set. Maps accept any pack with tiles matching the
+  layout projection.
+
+## Step 6 — maps
+
+`create_map(projectId, width, height, name?, layout="top_down"|"isometric",
+method="bsp"|"cellular"|"iso_scatter", seed?, prompt?, packId?)` — deterministic
+composer (1–64 per side; `layout` defaults from project `viewAngle`; `packId`
+defaults to built-in style materials or the newest compatible custom pack).
+
+- Returns `mapId`, `layers` (`ground`, `decor`, `overlay` = 2D arrays of tileset
+  entry indices / -1; `collision` = 0/1), `tileset` (atlas sheet + entries with
+  `col`, `row`, `tileId`, `imageUrl`), `preview` PNG (inline when `get_map`),
+  `meta` (`walkableConnected`, `walkableCount`, `method`, `featureCount`).
+- Same `seed` + pack + dimensions reproduce identical layers.
+- `get_map(mapId)`, `list_maps(projectId?)`, `update_map(mapId, name?, prompt?,
+  layers?)`, `delete_map(mapId)`.
+- `edit_map(mapId, instruction?, x?, y?, width?, height?)` — deterministically
+  re-plans the region (or a default half-map block) and keeps walkability
+  connected (`meta.editCount`, `meta.lastEdit`).
+- `export_map(mapId, format="json"|"tmx"|"godot")` — files under
+  `exports/<format>/`:
+  - `json`: `map.json` (portable layers + tileset metadata) + `tileset.png` +
+    `preview.png`; layers round-trip with `get_map`.
+  - `tmx`: `map.tmx` (Tiled 1.10, 3 layers CSV gids, collision objectgroup) +
+    `tileset.png` + `preview.png`.
+  - `godot`: `tileset.tres` (TileSet + TileSetAtlasSource referencing
+    `res://tileset.png`; copy the folder into the Godot project) + `tileset.png`
+    + `map.json` + `README.md`. Run `godot --headless --path <proj> --import`
+    before loading.
+
+## Step 7 — VFX (procedural, no model)
+
+- `list_vfx_presets()` → 43 presets (`flame`, `ember`, `smoke`, `spark`, `leaf`,
+  `rune`, `dust`, `splash`, `explosion`, `portal`, ...); `get_vfx_capabilities()`
+  lists families, limits, WebM alpha, Godot billboard, `aiVfx=false`.
+- `create_vfx(preset, projectId?, size=32..256, frameCount=2..64, fps=4..60,
+  loop?, seed?, colors?)` — deterministic RGBA PNG frames, horizontal `sheet.png`,
+  `preview.webm` (VP9 with alpha: `yuva420p` → WebM `alpha_mode=1`), `effect.zip`,
+  `effect.json`, and `godot/` (`effect_frames.tres` SpriteFrames +
+  `effect_billboard.tscn` AnimatedSprite3D with `billboard=1`).
+  With `projectId`, preset colors are tinted to the project palette
+  (`meta.styleLocked`).
+- `get_vfx(vfxId)` (inline sheet), `list_vfx(projectId?)`. AI-drawn VFX
+  (`create_ai_vfx`, elements) is Phase 5.
+
+## Step 8 — music (procedural synth; no local LLM)
+
+Music uses the deterministic `procedural-synth` engine (ACE-Step 1.5 MLX is
+skipped per user directive; `meta.aceStepAvailable=false`).
+
+- `generate_music(projectId, prompt, loop=false, bars=1..32 (default 16 when loop),
+  bpm=40..220 (default 100), key?, durationSeconds=2..120 (default 30, non-loop),
+  seed?, requestId?, webhookUrl?)` → async job (`musicId`, `generationId`,
+  `status: queued`). `projectId` is required.
+- Poll `get_music(musicId)` until `succeeded`/`failed`. Loop mode generates an
+  extra tail, trims at the bar boundary, equal-power crossfades the seam and adds
+  a 2 ms declick; `loopSeam` reports `seamDiff`, `clickThreshold`, `ok`,
+  `seamDiff <= clickThreshold`, `bars`, `bpm`, `fadeSamples`, `declickSamples`.
+- Formats: `wav` (48 kHz stereo PCM24), `flac`, `ogg` (Vorbis); `downloadUrl`
+  points at the WAV. `download_music(musicId, format="wav"|"flac"|"ogg")` returns
+  path/url/size (HTTP: `GET /v1/music/{id}/download?format=`).
+- `list_music(projectId?)`. Optional `webhookUrl` receives
+  `music.completed` / `music.failed` payloads.
+
 ## Errors (branch on `code`)
 
 - `VALIDATION_FAILED` / `INVALID_ARGUMENT`: read `hint.details` (`field`, `reason`);
@@ -166,7 +251,7 @@ each to finish before starting the next.
 - `DEPENDENCY_UNAVAILABLE`: daemon down — start `spriten serve`. On a job, inspect
   the existing job before resubmitting.
 - `FEATURE_DISABLED`: param belongs to a later phase (e.g. `chainAnimations`,
-  animation `quality: premium`, tiles/maps/music/VFX).
+  animation `quality: premium`, AI-drawn VFX).
 - `INVALID_OUTPUT` / `ENGINE_ERROR`: engine returned unusable art; retry once,
   then report the error.
 
@@ -180,7 +265,7 @@ each to finish before starting the next.
 - Don't retry a failed generation more than once automatically.
 - Don't paste API keys/credentials into prompts, logs or commits.
 
-## Not yet available (Phase 3+)
+## Not yet available (Phase 4+)
 
-Tiles (`generate_tile`, `list_tile_packs`), maps (`create_map`, `export_map`),
-music (`generate_music`), VFX (`create_vfx`), 3D/Character Studio.
+Local MLX image engine (`local-mlx`, offline/`localOnly`), ACE-Step music,
+AI-drawn VFX/elements, 3D/Character Studio.

@@ -207,7 +207,95 @@ CREATE TABLE animations (
 CREATE INDEX idx_animations_sprite ON animations(sprite_id, created_at);
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1), (2, MIGRATION_2)]
+MIGRATION_3 = """
+CREATE TABLE tile_packs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE tiles (
+  id TEXT PRIMARY KEY,
+  pack_id TEXT NOT NULL REFERENCES tile_packs(id) ON DELETE CASCADE,
+  project_id TEXT,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'ground',
+  projection TEXT NOT NULL DEFAULT 'top_down',
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  seamless INTEGER NOT NULL DEFAULT 1,
+  prompt TEXT NOT NULL,
+  image_path TEXT NOT NULL,
+  raw_path TEXT,
+  palette_json TEXT,
+  meta_json TEXT,
+  seam_edge REAL,
+  seam_interior REAL,
+  seam_ratio REAL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_tiles_pack ON tiles(pack_id, created_at);
+
+CREATE TABLE maps (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  layout TEXT NOT NULL,
+  pack_id TEXT,
+  seed INTEGER NOT NULL,
+  prompt TEXT,
+  tile_width INTEGER NOT NULL,
+  tile_height INTEGER NOT NULL,
+  layers_json TEXT NOT NULL,
+  tileset_json TEXT NOT NULL,
+  meta_json TEXT,
+  preview_path TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE vfx (
+  id TEXT PRIMARY KEY,
+  project_id TEXT,
+  preset TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  frame_count INTEGER NOT NULL,
+  fps INTEGER NOT NULL,
+  loop INTEGER NOT NULL DEFAULT 1,
+  seed INTEGER NOT NULL,
+  palette_json TEXT,
+  sheet_path TEXT,
+  webm_path TEXT,
+  zip_path TEXT,
+  frames_json TEXT,
+  meta_json TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE music (
+  id TEXT PRIMARY KEY,
+  generation_id TEXT NOT NULL UNIQUE REFERENCES generations(id) ON DELETE CASCADE,
+  project_id TEXT,
+  prompt TEXT NOT NULL,
+  duration_s REAL,
+  bpm REAL,
+  key TEXT,
+  loop INTEGER NOT NULL DEFAULT 0,
+  bars INTEGER,
+  wav_path TEXT,
+  flac_path TEXT,
+  ogg_path TEXT,
+  meta_json TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)]
 
 
 def utcnow() -> str:

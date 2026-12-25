@@ -34,13 +34,17 @@ from .db import Database, utcnow
 from .errors import APIError, api_error_from_engine
 from .export_api import ExportMixin
 from .jobs import JobQueue
+from .map_api import MapMixin
+from .music_api import MusicMixin
 from .store import Store
 from .style_api import StyleMixin
+from .tile_api import TileMixin
+from .vfx_api import VfxMixin
 
 _SINCE_RE = re.compile(r"^(\d+)([smhd])$")
 
 
-class Service(StyleMixin, AnimationMixin, ExportMixin):
+class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxMixin, MusicMixin):
     def __init__(
         self,
         config: Config,
@@ -424,6 +428,8 @@ class Service(StyleMixin, AnimationMixin, ExportMixin):
             return
         if row["kind"] == "animation":
             self._process_animation_job(gid)
+        elif row["kind"] == "music":
+            self._process_music_job(gid)
         else:
             self._process_sprite_job(gid)
 

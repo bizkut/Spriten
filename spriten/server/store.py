@@ -32,6 +32,22 @@ class Store:
     def exports_dir(self, project_id: str) -> Path:
         return self.project_dir(project_id) / "exports"
 
+    def tiles_dir(self, project_id: str | None, pack_id: str) -> Path:
+        if project_id:
+            return self.project_dir(project_id) / "tiles" / pack_id
+        return self.root / "tiles" / pack_id
+
+    def maps_dir(self, project_id: str, map_id: str) -> Path:
+        return self.project_dir(project_id) / "maps" / map_id
+
+    def vfx_dir(self, project_id: str | None, vfx_id: str) -> Path:
+        if project_id:
+            return self.project_dir(project_id) / "vfx" / vfx_id
+        return self.root / "vfx" / vfx_id
+
+    def music_dir(self, music_id: str) -> Path:
+        return self.root / "music" / music_id
+
     def rel(self, path: Path) -> str:
         return Path(path).resolve().relative_to(self.root).as_posix()
 

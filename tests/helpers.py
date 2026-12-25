@@ -34,6 +34,7 @@ class StubEngine:
         self.gate = gate
         self.calls = 0
         self.outputs: list[Path] = []
+        self.requests: list = []
 
     def health(self) -> dict:
         return {"engine": self.name, "ok": True, "version": "stub", "login": "stub", "image_generation": True}
@@ -45,6 +46,7 @@ class StubEngine:
         if self.fail_with is not None:
             raise self.fail_with
         req.out_dir.mkdir(parents=True, exist_ok=True)
+        self.requests.append(req)
         meta = dict(req.metadata or {})
         if meta.get("styleBoard"):
             return self._generate_board(req)
@@ -52,6 +54,8 @@ class StubEngine:
             return self._generate_pack(req, meta)
         if meta.get("frameIndex") is not None:
             return self._generate_frame(req, meta)
+        if meta.get("tile"):
+            return self._generate_tile(req, meta)
         path = req.out_dir / req.filename
         img = Image.new("RGB", (320, 320), (254, 254, 254))
         d = ImageDraw.Draw(img)
@@ -89,6 +93,33 @@ class StubEngine:
             mode=mode,
             engine_meta={"stub": True},
         )
+
+    def _generate_tile(self, req, meta) -> RawImage:
+        path = req.out_dir / req.filename
+        w = h = 512
+        if meta.get("seamless", True):
+            import numpy as np
+
+            ys, xs = np.mgrid[0:h, 0:w]
+            # Periodic 8x8 dot lattice: wraps cleanly on both axes.
+            cell = 64
+            cx = (xs % cell) - cell / 2
+            cy = (ys % cell) - cell / 2
+            r = np.sqrt(cx * cx + cy * cy)
+            arr = np.zeros((h, w, 3), dtype=np.uint8)
+            base = np.array([64, 112, 72], dtype=np.uint8)
+            arr[:, :] = base
+            arr[r < 22] = (92, 150, 84)
+            arr[r < 12] = (140, 196, 108)
+            arr[(ys % cell < 6) | (xs % cell < 6)] = arr[(ys % cell < 6) | (xs % cell < 6)] // 2 + 20
+            Image.fromarray(arr, "RGB").save(path, format="PNG")
+        else:
+            img = Image.new("RGB", (w, h), (254, 254, 254))
+            d = ImageDraw.Draw(img)
+            d.rectangle([236, 280, 276, 420], fill=(110, 76, 48), outline=(40, 28, 20), width=4)
+            d.ellipse([156, 120, 356, 320], fill=(64, 148, 84), outline=(28, 70, 40), width=5)
+            img.save(path, format="PNG")
+        return self._return(path, (w, h))
 
     def _generate_board(self, req) -> RawImage:
         path = req.out_dir / req.filename
