@@ -295,7 +295,19 @@ CREATE TABLE music (
 );
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)]
+MIGRATION_4 = """
+CREATE TABLE audit_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  project_id TEXT,
+  engine TEXT,
+  detail_json TEXT
+);
+CREATE INDEX idx_audit_ts ON audit_events(ts);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4)]
 
 
 def utcnow() -> str:

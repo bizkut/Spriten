@@ -7,9 +7,36 @@ host = "127.0.0.1"
 max_active_jobs = 5
 
 [engines]
-image = ["codex-cli"]
+image = ["codex-cli", "local-mlx"]
+# Router fallback order (filtered by configured engines + localOnly/offline hard filter).
+fallback = ["codex-cli", "local-mlx"]
 allow_metered = false
 remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
+
+[local]
+# Local MLX Z-Image Turbo engine (mflux) + pixel-art LoRA. Models live under models_dir/hf.
+# q4 is the default: q4 768² 8-step warm gen ~53 s / ~9.9 GB peak; q8 ~108 s / ~12.6 GB peak (9 steps).
+enabled = true
+model = "q4"
+model_repo_q8 = "mflux-community/z-image-turbo-mflux-q8"
+model_repo_q4 = "mflux-community/z-image-turbo-mflux-q4"
+lora_repo = "tarn59/pixel_art_style_lora_z_image_turbo"
+lora_file = "pixel_art_style_z_image_turbo.safetensors"
+lora_scale = 0.8
+bake_lora = true
+steps = 8
+width = 768
+height = 768
+idle_unload_minutes = 10
+max_working_set_gb = 18.0
+min_free_gb = 1.5
+# border | birefnet | auto (birefnet when onnxruntime + cached BiRefNet_lite model exist)
+matte_backend = "auto"
+matte_repo = "onnx-community/BiRefNet_lite-ONNX"
+matte_file = "onnx/model.onnx"
+matte_input_size = 1024
+# offline = true (or SPRITEN_OFFLINE=1) blocks remote engines and HF network access.
+offline = false
 
 [claude]
 # metered text/vision helper; requires allow_metered = true and a verified key.

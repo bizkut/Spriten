@@ -115,14 +115,16 @@ def make_contact_sheet(results: list[dict], out_path: Path) -> None:
     canvas.save(out_path)
 
 
-def write_markdown(path: Path, summary: dict, results: list[dict], guided: dict) -> None:
+def write_markdown(path: Path, summary: dict, results: list[dict], guided: dict, *, append: bool = False) -> None:
+    title = f"# Spriten Phase 0 bench ({summary['engine']}, raw outputs)"
     lines = [
-        "# Spriten Phase 0 bench (codex-cli, raw outputs)",
+        title,
         "",
         f"- when: {summary['generated_at']}",
         f"- engine: `{summary['engine']}` model: `{summary['model']}`",
         f"- output dir: `{summary['out_root']}`",
         f"- post-processing: none (raw engine output)",
+        f"- params: {summary.get('params', '-')}",
         "",
         "| id | status | size | seconds | tokens | path |",
         "|---|---|---|---|---|---|",
@@ -155,11 +157,15 @@ def write_markdown(path: Path, summary: dict, results: list[dict], guided: dict)
     lines.append(f"Summary: {ok_n}/{len(results)} raw prompts ok; guided: {guided.get('status')}")
     lines.append("")
     lines.append(
-        "Notes: raw Codex output is ~square, opaque plain background; matte + pixelize + "
-        "palette quantization arrive in Phase 1. Record eyeball notes here."
+        "Notes: raw output is opaque plain background; matte + pixelize + "
+        "palette quantization happen in the sprite pipeline. Record eyeball notes here."
     )
     lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    text = "\n".join(lines)
+    if append and path.exists():
+        path.write_text(path.read_text(encoding="utf-8").rstrip() + "\n\n" + text, encoding="utf-8")
+    else:
+        path.write_text(text, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -170,11 +176,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default=None, help="comma list of prompt ids (p01_knight,...)")
     parser.add_argument("--skip-guided", action="store_true")
     parser.add_argument("--skip-compile", action="store_true", help="do not compile the markdown/contact sheet")
+    parser.add_argument("--engine", choices=("codex-cli", "local-mlx"), default="codex-cli")
+    parser.add_argument("--size", type=int, default=512, help="local-mlx generation size (default 512)")
+    parser.add_argument("--steps", type=int, default=None, help="local-mlx inference steps override")
     args = parser.parse_args(argv)
 
     cfg: Config = load_config(args.config)
     cfg.ensure_dirs()
-    engine = get_image_engine("codex-cli", cfg)
+    engine = get_image_engine(args.engine, cfg)
+    req_kw: dict = {}
+    if args.engine == "local-mlx":
+        health = engine.health()
+        if not health.get("ok"):
+            print(f"[bench] local-mlx unavailable: {health.get('error')}", flush=True)
+            return 1
+        req_kw = {"width": args.size, "height": args.size}
+        if args.steps is not None:
+            req_kw["metadata"] = {"steps": args.steps}
     ts = time.strftime("%Y%m%d-%H%M%S")
     out_root = Path(args.out).expanduser() if args.out else cfg.data_dir / "bench" / ts
     out_root.mkdir(parents=True, exist_ok=True)
@@ -187,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     results: list[dict] = []
     for pid, prompt in selected:
         print(f"[bench] {pid} ...", flush=True)
-        meta = run_prompt(engine, prompt, out_root / pid, args.model)
+        meta = run_prompt(engine, prompt, out_root / pid, None if args.engine == "local-mlx" else args.model, **req_kw)
         meta = {"id": pid, "prompt": prompt, **meta}
         results.append(meta)
         if meta["status"] == "ok":
@@ -220,9 +238,10 @@ def main(argv: list[str] | None = None) -> int:
                 engine,
                 GUIDED_PROMPT,
                 gdir,
-                args.model,
+                None if args.engine == "local-mlx" else args.model,
                 reference_images=[style_ref],
                 reference_notes=[GUIDED_NOTE],
+                **req_kw,
             )
             guided = {"id": "guided_ref", "prompt": GUIDED_PROMPT, **meta}
             if guided["status"] == "ok":
@@ -233,12 +252,25 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"[bench] guided_ref ERROR {guided.get('error')}", flush=True)
 
+    if args.engine == "local-mlx":
+        from importlib.metadata import version as pkg_version
+
+        try:
+            mflux_ver = pkg_version("mflux")
+        except Exception:
+            mflux_ver = "?"
+        model_label = f"z-image-turbo-{cfg.local.model}+pixel-lora@{cfg.local.lora_scale:g} (mflux {mflux_ver})"
+        params = f"size={args.size}x{args.size}, steps={args.steps or cfg.local.steps}, bake_lora={cfg.local.bake_lora}, offline={cfg.local.offline}"
+    else:
+        model_label = args.model or cfg.codex.model
+        params = "codex exec image_generation (native ~1254px)"
     summary = {
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "engine": "codex-cli",
-        "model": args.model or cfg.codex.model,
+        "engine": args.engine,
+        "model": model_label,
         "out_root": str(out_root),
         "guided_ref": str(style_ref) if style_ref else None,
+        "params": params,
     }
     (out_root / "bench.json").write_text(
         json.dumps({"summary": summary, "results": results, "guided": guided}, indent=2),
@@ -247,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     all_rows = results + ([guided] if guided.get("status") != "skipped" else [])
     if not args.skip_compile:
         make_contact_sheet(all_rows, out_root / "contact.png")
-        write_markdown(cfg.data_dir / "bench.md", summary, results, guided)
+        write_markdown(cfg.data_dir / "bench.md", summary, results, guided, append=(args.engine == "local-mlx"))
 
     ok_n = sum(1 for r in results if r.get("status") == "ok")
     print(

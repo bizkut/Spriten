@@ -411,4 +411,53 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
     TileSet loads) → VFX flame VP9 alpha + Godot billboard → 16-bar music loop
     seam ≤ click threshold (pre-encode seamDiff 0.0; decoded OGG seam 0.0095 ≤
     threshold 0.2687) + FLAC/WAV/OGG download.
-- Next: Phase 4 — local MLX engine + offline/localOnly.
+- Phase 4 implemented + verified (see `var/phase4-gate.json`):
+  - Installed `mflux` 0.25.0 + `onnxruntime` in the project venv; models cached on
+    Thunder under `models/hf/hub`: `mflux-community/z-image-turbo-mflux-q8` (11 GB)
+    and `-q4` (5.9 GB), `tarn59/pixel_art_style_lora_z_image_turbo` (170 MB),
+    `onnx-community/BiRefNet_lite-ONNX` (224 MB). HF_HOME forced to
+    `models_dir/hf`.
+  - Engine (`engines/mflux_engine.py`): Z-Image Turbo + pixel LoRA (baked,
+    scale 0.8; 480/480 keys matched; baked retains ~74-79% update due to
+    quantization rounding; `bake_lora` configurable), seed/steps/size/single-ref
+    img2img, capabilities `seed=True, negative_prompt=False (CFG disabled),
+    reference_images=True, deterministic=True`. Single resident model with RLock,
+    idle unload 10 min, memory guard (`max_working_set_gb=18`; conservative 75%
+    available-memory threshold), peak memory recorded per run. q4 is default
+    (768² 8-step warm 57.67 s, peak 9.34 GB); q8 measured 768² 9-step ~108 s,
+    peak 12.64 GB (selectable via `model="q8"` / `[local] model`).
+  - Router (`Service._resolve_engine`): per-role fallback chain
+    `[engines] fallback`, `localOnly` and offline hard-filter remote engines,
+    engine pin per project, health cache (20 s); fallback recorded in audit
+    (`router_fallback`) and generation params. Applied to sprites, style,
+    animations, tiles.
+  - Audit (`audit_events`, migration v4): every image call records `engine_call`
+    (remote flag, networkUsed, role, model, duration) and router fallbacks;
+    `get_audit_log` returns events + summary counts. `offline` mode
+    (`[local] offline=true` or `SPRITEN_OFFLINE=1`) blocks remote engines and sets
+    `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1`.
+  - Matte (`pipeline/matte.py`): optional BiRefNet_lite ONNX backend (1024²
+    normalized input, binary alpha) with deterministic border flood fallback;
+    selected via `[local] matte_backend=auto|birefnet|border` (default border in
+    tests, auto in `spriten.toml`).
+  - Tools/REST: `list_models`, `pull_model` (default/all/q8/q4/matte), `bench`
+    (load + 512 warmup + warm 768², checks ≤60 s and ≤18 GB), `get_audit_log`,
+    plus MCP `get_sprite`; `/v1/models`, `/v1/models/pull`, `/v1/bench`,
+    `/v1/audit`; api_operations entries.
+  - Phase 0 6-prompt bench rerun with local-mlx q4 512² 8 steps appended to
+    `var/bench.md`: 6/6 raw ok (23.7-31.1 s each; guided img2img ok 90 s).
+  - Local text/vision (Qwen3 4B/8B / Qwen3-VL) skipped per user directive "skip
+    local LLM"; prompt compile remains deterministic templates.
+  - Tests: 45 passed (5 new Phase 4 tests: router localOnly/offline/fallback/audit,
+    model cache/pull/health/memory guard, bench service, BiRefNet+fallback matte,
+    HTTP Phase 4 routes).
+  - Real MCP gate (`tools/phase4_gate.py`, standalone MCP stdio clients + temp
+    daemons): PASS — bench q4 768² steps=8 warm 57.67 s (≤60), peak 9.34 GB
+    (≤18), load 8.61 s; offline daemon (SPRITEN_OFFLINE/HF_HUB_OFFLINE,
+    blackhole proxy, engines.image=[local-mlx]) localOnly project: 3 chest
+    variants 64×64 palette/alpha/anchor/raw ok, matte=birefnet, idempotent
+    requestId, select, usage local-mlx metered 0, audit remoteEngineCalls=0,
+    localEngineCalls=3; second daemon with codex-cli disabled: project pinned to
+    codex-cli generated via local-mlx with audit routerFallback requested
+    codex-cli -> used local-mlx, remoteEngineCalls=0.
+- Paused after Phase 4 per user request (next: Phase 5 optional extensions).

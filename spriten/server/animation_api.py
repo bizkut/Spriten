@@ -86,16 +86,7 @@ class AnimationMixin:
                     "idempotentReplay": True,
                 }
 
-        engine_name = project["engine_id"]
-        if engine_name not in self.config.engines.image:
-            raise APIError("ENGINE_UNAVAILABLE", f"engine not configured: {engine_name}")
-        if project["local_only"] and engine_name in self.config.engines.remote_engines:
-            raise APIError(
-                "ENGINE_UNAVAILABLE",
-                f"engine `{engine_name}` is remote and denied for localOnly projects",
-                hint={"action": "pick_local"},
-            )
-        self._engine(engine_name)
+        engine_name, _engine_obj, engine_fallback = self._resolve_engine(project, role="animation")
         if not self._selected_variant_row(spr):
             raise APIError("RESOURCE_NOT_FOUND", f"sprite has no image variants: {sprite_id}")
 
@@ -120,6 +111,8 @@ class AnimationMixin:
             "resolution": resolution,
             "normalizeSize": normalize_size,
             "engine": engine_name,
+            "engineRequested": project["engine_id"],
+            "engineFallback": engine_fallback,
             "model": None,
         }
         try:

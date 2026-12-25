@@ -228,6 +228,44 @@ OPERATIONS: dict[str, dict[str, Any]] = {
             "animations": "optional array of animation ids",
         },
     },
+    # --- Phase 4: local MLX models, bench, audit ------------------------
+    "listModels": {
+        "method": "GET",
+        "path": "/v1/models",
+        "summary": "List local MLX models (Z-Image q8/q4 + pixel LoRA + BiRefNet matte): cached, loaded, memory, offline",
+        "phase": 4,
+        "pathParams": [],
+    },
+    "pullModel": {
+        "method": "POST",
+        "path": "/v1/models/pull",
+        "summary": "Download/cache local models into models_dir/hf (default | all | q8 | q4 | matte)",
+        "phase": 4,
+        "pathParams": [],
+        "body": {"model": "default|all|q8|q4|matte"},
+    },
+    "bench": {
+        "method": "POST",
+        "path": "/v1/bench",
+        "summary": "Local MLX bench: load, warmup 512, warm generation at size (default 768); checks warm<=60s and peak<=18GB",
+        "phase": 4,
+        "pathParams": [],
+        "body": {
+            "size": "256-1024 (default 768)",
+            "steps": "1-30 (default config)",
+            "quant": "q8|q4 (default config)",
+            "prompt": "optional",
+            "seed": "integer (default 42)",
+        },
+    },
+    "getAuditLog": {
+        "method": "GET",
+        "path": "/v1/audit",
+        "summary": "Audit log: engine calls (remote/local), router fallbacks, offline flag; summary counts",
+        "phase": 4,
+        "pathParams": [],
+        "query": ["projectId", "since", "kind", "limit"],
+    },
     # --- Phase 3: tiles, maps, VFX, music -------------------------------
     "generateTile": {
         "method": "POST",

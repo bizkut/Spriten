@@ -11,8 +11,12 @@ def get_image_engine(name: str, config: Config) -> ImageEngine:
         from .codex_cli import CodexCliEngine
 
         return CodexCliEngine(config.codex)
+    if name == "local-mlx":
+        from .mflux_engine import LocalMlxEngine
+
+        return LocalMlxEngine(config.local, config.models_dir)
     raise EngineError(
         "ENGINE_UNAVAILABLE",
         f"image engine not implemented yet: {name}",
-        hint="Phase 0 supports `codex-cli`; other engines land in later phases.",
+        hint="configured engines: codex-cli (remote), local-mlx (local MLX)",
     )

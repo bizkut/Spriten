@@ -354,7 +354,7 @@ class StyleMixin:
                 "SELECT * FROM style_previews WHERE batch_id=? ORDER BY idx", (batch_id,)
             )
             try:
-                engine = self._engine(project["engine_id"])
+                _ename, engine, _efallback = self._resolve_engine(project, role="style_preview")
             except Exception as exc:
                 err = exc if isinstance(exc, APIError) else APIError("ENGINE_UNAVAILABLE", str(exc))
                 for pv in previews:
@@ -769,13 +769,5 @@ class StyleMixin:
         }
 
     def _assert_project_engine(self, project: dict[str, Any]):
-        name = project["engine_id"]
-        if name not in self.config.engines.image:
-            raise APIError("ENGINE_UNAVAILABLE", f"engine not configured: {name}")
-        if project["local_only"] and name in self.config.engines.remote_engines:
-            raise APIError(
-                "ENGINE_UNAVAILABLE",
-                f"engine `{name}` is remote and denied for localOnly projects",
-                hint={"action": "pick_local"},
-            )
-        return self._engine(name)
+        _name, engine, _fallback = self._resolve_engine(project, role="style")
+        return engine

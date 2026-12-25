@@ -210,6 +210,13 @@ def get_generation(generationId: str):
 
 
 @mcp.tool()
+def get_sprite(spriteId: str):
+    """Get sprite details: variants (selected, palette, matteMethod), anchors and contact sheet."""
+    res = _request("GET", f"/v1/sprites/{spriteId}")
+    return _with_image(res, "contactSheet")
+
+
+@mcp.tool()
 def list_sprites(projectId: str | None = None):
     """List generated sprites (optionally for one project)."""
     params = {"projectId": projectId} if projectId else None
@@ -668,6 +675,53 @@ def download_music(musicId: str, format: str = "wav"):
         "loop": res.get("loop"),
         "loopSeam": res.get("loopSeam"),
     }
+
+
+# --- local MLX models, bench, audit ------------------------------------
+@mcp.tool()
+def list_models():
+    """List local MLX models (Z-Image q8/q4 + pixel LoRA + BiRefNet matte): cached/loaded/memory/offline."""
+    return _request("GET", "/v1/models")
+
+
+@mcp.tool()
+def pull_model(model: str = "default"):
+    """Download/cache local models under models_dir/hf: default | all | q8 | q4 | matte."""
+    return _request("POST", "/v1/models/pull", json_body={"model": model})
+
+
+@mcp.tool()
+def bench(
+    size: int | None = None,
+    steps: int | None = None,
+    quant: str | None = None,
+    prompt: str | None = None,
+    seed: int | None = None,
+):
+    """Local MLX bench: load, warmup 512, warm generation at size (default 768); checks <=60s and <=18GB."""
+    body: dict[str, Any] = {}
+    for key, value in (("size", size), ("steps", steps), ("quant", quant), ("prompt", prompt), ("seed", seed)):
+        if value is not None:
+            body[key] = value
+    return _request("POST", "/v1/bench", json_body=body)
+
+
+@mcp.tool()
+def get_audit_log(
+    projectId: str | None = None,
+    since: str | None = None,
+    kind: str | None = None,
+    limit: int = 200,
+):
+    """Audit log: engine calls (remote/local), router fallbacks, offline flag + summary counts."""
+    params: dict[str, Any] = {"limit": limit}
+    if projectId is not None:
+        params["projectId"] = projectId
+    if since is not None:
+        params["since"] = since
+    if kind is not None:
+        params["kind"] = kind
+    return _request("GET", "/v1/audit", params=params)
 
 
 # --- generic API bridge ------------------------------------------------

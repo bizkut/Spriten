@@ -224,7 +224,7 @@ class TileMixin:
         project = self._project_row(project_id)
         if project is None:
             raise APIError("RESOURCE_NOT_FOUND", f"project not found: {project_id}", hint={"action": "list_projects"})
-        engine = self._assert_project_engine(project)
+        engine_name, engine, engine_fallback = self._resolve_engine(project, role="tile")
         art_style = project["art_style"]
         style_block = self._style_prompt_block(project_id)
         project_palette = json.loads(project["palette_json"]) if project["palette_json"] else None
@@ -381,6 +381,8 @@ class TileMixin:
             "packId": pack_id,
             "projectId": project_id,
             "engine": raw.engine,
+            "engineRequested": engine_name,
+            "engineFallback": engine_fallback,
             "model": raw.model,
             "session": raw.session,
             "tokens": raw.tokens,

@@ -1,9 +1,9 @@
 ---
 name: spriten-local
-description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural VFX, procedural music loops, and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
+description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural VFX, procedural music loops, local MLX (Z-Image Turbo + pixel LoRA, offline/localOnly, BiRefNet matte), and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
 ---
 
-# Spriten local (Phase 3)
+# Spriten local (Phase 4)
 
 Local replacement for the Sprixen MCP workflow. No credits: every job runs on the
 configured engine and usage is recorded per engine (`get_status`, `get_usage`).
@@ -256,6 +256,38 @@ LLM/ACE-Step skipped per user directive; `engine="procedural-synth"`,
 - `list_music(projectId?)`. Optional `webhookUrl` receives
   `music.completed` / `music.failed` payloads.
 
+## Step 9 — local MLX engine, offline/localOnly, models, bench, audit
+
+`local-mlx` is the local image engine: mflux Z-Image Turbo (q4 default, q8
+selectable) + pixel-art LoRA; no credits, no network once cached.
+
+- Project pinning: `create_project(..., engine="local-mlx", localOnly=true)`.
+  `localOnly` hard-denies remote engines; offline mode (`[local] offline=true`
+  or env `SPRITEN_OFFLINE=1`) filters remote engines and sets HF offline env.
+- Router: `[engines] fallback = ["codex-cli", "local-mlx"]` — if the pinned /
+  requested engine is disabled or unhealthy, generation falls back down the
+  chain (filtered by localOnly/offline) and records `router_fallback` in audit.
+- `list_models()` → cached/loaded state for `z-image-turbo-q8`, `-q4`, pixel
+  LoRA and BiRefNet_lite matte, health (offline, quant, steps, memory, mflux
+  version), loaded model info. `pull_model(model="default"|"all"|"q8"|"q4"|"matte")`
+  downloads/caches into `models_dir/hf/hub` (fails cleanly in offline mode).
+- `bench(size=768, steps?, quant?, prompt?, seed?)` → load + 512 warmup + warm
+  `size²` generation; returns `warmSeconds` (limit 60), `peakWorkingSetGb`
+  (limit 18), `memoryOk`, `warmUnder60`, `pass`. Measured q4 8-step 768²:
+  warm 57.7 s, peak 9.34 GB, load 8.6 s; q8 9-step 768² ~108 s / 12.64 GB.
+- Engine capabilities: seed yes, negative prompt no (Z-Image Turbo CFG
+  disabled), single-reference img2img yes, RGBA no, deterministic yes.
+  Idle unload 10 min; memory guard (`max_working_set_gb=18`).
+- Matte: BiRefNet_lite ONNX when `[local] matte_backend=auto|birefnet` and the
+  model is cached; deterministic border flood fallback. Sprite variants report
+  `matteMethod` (via `get_sprite`).
+- `get_audit_log(projectId?, since?, kind?, limit?)` → engine calls (remote flag,
+  networkUsed, role, duration), router fallbacks, summary counts
+  (`remoteEngineCalls`, `localEngineCalls`, `routerFallbacks`, `byEngine`),
+  offline flag. Offline/localOnly runs should show `remoteEngineCalls=0`.
+- Local text/vision (Qwen3/VLM) is not enabled (skipped per user directive
+  "skip local LLM"); prompt compilation stays deterministic templates.
+
 ## Errors (branch on `code`)
 
 - `VALIDATION_FAILED` / `INVALID_ARGUMENT`: read `hint.details` (`field`, `reason`);
@@ -283,8 +315,8 @@ LLM/ACE-Step skipped per user directive; `engine="procedural-synth"`,
 - Don't retry a failed generation more than once automatically.
 - Don't paste API keys/credentials into prompts, logs or commits.
 
-## Not yet available (Phase 4+)
+## Not yet available (Phase 5+)
 
-Local MLX image engine (`local-mlx`, offline/`localOnly`), ACE-Step music
-(deferred; music currently uses explicit `procedural-synth`), AI-drawn
-VFX/elements, 3D/Character Studio.
+ACE-Step music (deferred; music uses explicit `procedural-synth`), local
+text/vision LLM (skipped per directive), AI-drawn VFX/elements, 3D/Character
+Studio.

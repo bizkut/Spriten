@@ -191,6 +191,29 @@ def create_app(
     ) -> dict[str, Any]:
         return svc(request).export_character_package(sprite_id, payload)
 
+    # -- local MLX models, bench, audit (Phase 4) ------------------------
+    @app.get("/v1/models")
+    def list_models(request: Request) -> dict[str, Any]:
+        return svc(request).list_models()
+
+    @app.post("/v1/models/pull")
+    def pull_model(request: Request, payload: Any = Body(default={})) -> dict[str, Any]:
+        return svc(request).pull_model(payload)
+
+    @app.post("/v1/bench")
+    def bench_local(request: Request, payload: Any = Body(default={})) -> dict[str, Any]:
+        return svc(request).bench(payload)
+
+    @app.get("/v1/audit")
+    def get_audit_log(
+        request: Request,
+        projectId: str | None = None,
+        since: str | None = None,
+        kind: str | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        return svc(request).get_audit_log(projectId, since, kind, limit)
+
     # -- tiles (Phase 3) -------------------------------------------------
     @app.post("/v1/tile-packs/generate")
     def generate_tile(request: Request, payload: Any = Body(...)) -> dict[str, Any]:

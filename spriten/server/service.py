@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import shutil
 import sqlite3
 import threading
+import time
 import traceback
 import uuid
 from dataclasses import asdict
@@ -25,7 +27,7 @@ from ..engines import get_image_engine
 from ..engines.base import EngineError, ImageEngine, ImageRequest, RawImage
 from ..pipeline import slicer
 from ..pipeline.contact_sheet import make_contact_sheet
-from ..pipeline.matte import remove_background as matte_remove_background
+from ..pipeline.matte import configure_matte, remove_background as matte_remove_background
 from ..pipeline.prompt_compiler import compile_pack_prompt, compile_sprite_prompt
 from ..pipeline.sprite import SpritePostOptions, postprocess_rgba, postprocess_sprite
 from . import validation as v
@@ -34,6 +36,7 @@ from .db import Database, utcnow
 from .errors import APIError, api_error_from_engine
 from .export_api import ExportMixin
 from .jobs import JobQueue
+from .local_api import LocalMixin
 from .map_api import MapMixin
 from .music_api import MusicMixin
 from .store import Store
@@ -44,7 +47,7 @@ from .vfx_api import VfxMixin
 _SINCE_RE = re.compile(r"^(\d+)([smhd])$")
 
 
-class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxMixin, MusicMixin):
+class Service(LocalMixin, StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxMixin, MusicMixin):
     def __init__(
         self,
         config: Config,
@@ -60,6 +63,9 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
         self._claude_lock = threading.Lock()
         self._claude_checked = False
         self._claude_adapter = None
+        self._health_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._health_lock = threading.Lock()
+        configure_matte(config.local.matte_backend, config.models_dir, config.local)
         self.queue = JobQueue(
             db, self._process_job, max_active_jobs=config.server.max_active_jobs
         )
@@ -70,6 +76,120 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
 
     def stop(self) -> None:
         self.queue.stop()
+        for engine in list(self._engines.values()):
+            close = getattr(engine, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+    # -- router / offline / audit helpers -------------------------------
+    def _offline_mode(self) -> bool:
+        if self.config.local.offline:
+            return True
+        return os.environ.get("SPRITEN_OFFLINE", "").strip().lower() in ("1", "true", "yes")
+
+    def _engine_health(self, name: str, engine: ImageEngine | None = None, *, max_age_s: float = 20.0) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._health_lock:
+            cached = self._health_cache.get(name)
+            if cached is not None and now - cached[0] <= max_age_s:
+                return cached[1]
+        eng = engine if engine is not None else self._engine(name)
+        try:
+            health = eng.health()
+        except Exception as exc:
+            health = {"engine": name, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        if not isinstance(health, dict):
+            health = {"engine": name, "ok": bool(health)}
+        with self._health_lock:
+            self._health_cache[name] = (now, health)
+        return health
+
+    def _engine_candidates(self, project: dict[str, Any] | None = None, requested: str | None = None) -> list[str]:
+        chain: list[str] = []
+        if requested:
+            chain.append(requested)
+        if project is not None and project.get("engine_id"):
+            chain.append(project["engine_id"])
+        chain.extend(self.config.engines.fallback)
+        chain.extend(self.config.engines.image)
+        seen: set[str] = set()
+        ordered: list[str] = []
+        for name in chain:
+            if name and name not in seen:
+                seen.add(name)
+                ordered.append(name)
+        offline = self._offline_mode()
+        allowed: list[str] = []
+        for name in ordered:
+            if name not in self.config.engines.image:
+                continue
+            if name == "local-mlx" and not self.config.local.enabled:
+                continue
+            if name in self.config.engines.remote_engines and (
+                (project is not None and project.get("local_only")) or offline
+            ):
+                continue
+            allowed.append(name)
+        return allowed
+
+    def _resolve_engine(
+        self,
+        project: dict[str, Any] | None = None,
+        requested: str | None = None,
+        *,
+        role: str = "image",
+    ) -> tuple[str, ImageEngine, dict[str, Any] | None]:
+        chain = self._engine_candidates(project, requested)
+        pinned = project.get("engine_id") if project is not None else None
+        if not chain:
+            has_local = any(
+                n not in self.config.engines.remote_engines
+                and not (n == "local-mlx" and not self.config.local.enabled)
+                for n in self.config.engines.image
+            )
+            if project is not None and project.get("local_only") and not has_local:
+                raise APIError(
+                    "ENGINE_UNAVAILABLE",
+                    "no local image engine is configured for a localOnly project",
+                    hint={"action": "configure", "details": {"configured": list(self.config.engines.image), "remote": list(self.config.engines.remote_engines)}},
+                )
+            if self._offline_mode():
+                raise APIError(
+                    "ENGINE_UNAVAILABLE",
+                    "offline mode: no local image engine is configured/available",
+                    hint={"action": "configure", "details": {"configured": list(self.config.engines.image), "offline": True}},
+                )
+            raise APIError(
+                "ENGINE_UNAVAILABLE",
+                "no image engine is configured",
+                hint={"action": "configure", "details": {"configured": list(self.config.engines.image)}},
+            )
+        errors: list[dict[str, str]] = []
+        for name in chain:
+            try:
+                engine = self._engine(name)
+            except Exception as exc:
+                errors.append({"engine": name, "error": str(exc)})
+                continue
+            health = self._engine_health(name, engine)
+            if health.get("ok"):
+                fallback: dict[str, Any] | None = None
+                if pinned and name != pinned:
+                    fallback = {"requested": pinned, "used": name, "role": role, "reason": "pinned engine unavailable/disabled; router fallback"}
+                elif requested and name != requested:
+                    fallback = {"requested": requested, "used": name, "role": role, "reason": "requested engine unavailable; router fallback"}
+                if fallback is not None:
+                    self._audit("router_fallback", project.get("id") if project else None, name, fallback)
+                return name, engine, fallback
+            errors.append({"engine": name, "error": str(health.get("error") or health.get("code") or "health check failed")})
+        raise APIError(
+            "ENGINE_UNAVAILABLE",
+            "no healthy image engine available: " + "; ".join(f"{e['engine']}: {e['error']}" for e in errors),
+            hint={"action": "configure", "details": {"chain": chain, "errors": errors, "offline": self._offline_mode()}},
+        )
 
     @property
     def base_url(self) -> str:
@@ -135,18 +255,21 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
 
         allowed = [
             n
-            for n in self.config.engines.image
+            for n in self._engine_candidates(None, None)
             if not (local_only and n in self.config.engines.remote_engines)
         ]
+        if local_only:
+            allowed = [n for n in allowed if n not in self.config.engines.remote_engines]
         if not allowed:
             raise APIError(
                 "ENGINE_UNAVAILABLE",
-                "no local image engine is configured for a localOnly project",
+                "no local image engine is configured for a localOnly project" if local_only else "no image engine is configured",
                 hint={
                     "action": "configure",
                     "details": {
                         "configured": list(self.config.engines.image),
                         "remote": list(self.config.engines.remote_engines),
+                        "offline": self._offline_mode(),
                     },
                 },
             )
@@ -161,11 +284,32 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
             if requested_engine not in allowed:
                 raise APIError(
                     "ENGINE_UNAVAILABLE",
-                    f"engine `{requested_engine}` is remote and denied for localOnly projects",
+                    f"engine `{requested_engine}` is remote and denied for localOnly/offline projects",
                     hint={"action": "pick_local", "details": {"allowed": allowed}},
                 )
-        engine_id = requested_engine or allowed[0]
-        self._engine(engine_id)
+            engine_id = requested_engine
+            self._engine(engine_id)
+        else:
+            chosen = None
+            errors: list[dict[str, str]] = []
+            for name in allowed:
+                try:
+                    eng = self._engine(name)
+                except Exception as exc:
+                    errors.append({"engine": name, "error": str(exc)})
+                    continue
+                health = self._engine_health(name, eng)
+                if health.get("ok"):
+                    chosen = name
+                    break
+                errors.append({"engine": name, "error": str(health.get("error") or health.get("code") or "health check failed")})
+            if chosen is None:
+                raise APIError(
+                    "ENGINE_UNAVAILABLE",
+                    "no healthy image engine available: " + "; ".join(f"{e['engine']}: {e['error']}" for e in errors),
+                    hint={"action": "configure", "details": {"allowed": allowed, "errors": errors}},
+                )
+            engine_id = chosen
 
         pid = "prj_" + uuid.uuid4().hex[:12]
         now = utcnow()
@@ -280,19 +424,21 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
         skip_bg = v.get_bool(p, "skipBgRemoval", default=False)
         seed = v.get_int(p, "seed", default=project["seed"], minimum=0, maximum=2**31 - 1)
         model = v.get_str(p, "model", max_len=128, default=None) if p.get("model") is not None else None
-        engine_name = v.get_str(p, "engine", max_len=64, default=None) or project["engine_id"]
-        if engine_name not in self.config.engines.image:
+        requested_engine = v.get_str(p, "engine", max_len=64, default=None) if p.get("engine") is not None else None
+        if requested_engine is not None and requested_engine not in self.config.engines.image:
             raise v.invalid(
                 "engine",
-                f"unknown engine {engine_name!r} (configured: {', '.join(self.config.engines.image)})",
+                f"unknown engine {requested_engine!r} (configured: {', '.join(self.config.engines.image)})",
             )
-        if project["local_only"] and engine_name in self.config.engines.remote_engines:
+        if requested_engine is not None and project["local_only"] and requested_engine in self.config.engines.remote_engines:
             raise APIError(
                 "ENGINE_UNAVAILABLE",
-                f"engine `{engine_name}` is remote and denied for localOnly projects",
+                f"engine `{requested_engine}` is remote and denied for localOnly projects",
                 hint={"action": "pick_local"},
             )
-        self._engine(engine_name)
+        engine_name, _engine_obj, engine_fallback = self._resolve_engine(
+            project, requested=requested_engine, role="sprite"
+        )
 
         request_id = v.parse_request_id(p.get("requestId"))
         webhook_url = v.get_str(p, "webhookUrl", max_len=2000, default=None)
@@ -314,6 +460,8 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
             "seed": seed,
             "model": model,
             "engine": engine_name,
+            "engineRequested": requested_engine or project["engine_id"],
+            "engineFallback": engine_fallback,
             "webhookUrl": webhook_url,
             "packItems": pack_items,
             "packType": pack_type,
@@ -407,6 +555,21 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
                 None,
                 json.dumps({"variantIndex": index}),
             ),
+        )
+        meta = raw.engine_meta or {}
+        self._audit(
+            "engine_call",
+            project_id,
+            raw.engine,
+            {
+                "role": role,
+                "model": raw.model,
+                "remote": raw.engine in self.config.engines.remote_engines,
+                "offline": self._offline_mode(),
+                "networkUsed": bool(meta.get("networkUsed", False)),
+                "durationMs": int(round(raw.duration_s * 1000)),
+                "engineIndex": index,
+            },
         )
 
     def _style_prompt_block(self, project_id: str) -> str | None:
@@ -932,6 +1095,12 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
         threading.Thread(target=_send, daemon=True).start()
 
     def _variant_dict(self, row: dict[str, Any], selected_id: str | None) -> dict[str, Any]:
+        meta: dict[str, Any] = {}
+        if row.get("meta_json"):
+            try:
+                meta = json.loads(row["meta_json"])
+            except ValueError:
+                meta = {}
         return {
             "id": row["id"],
             "index": int(row["idx"]),
@@ -943,6 +1112,8 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
             "engine": row["engine"],
             "model": row["model"],
             "palette": json.loads(row["palette_json"]) if row["palette_json"] else None,
+            "matteMethod": meta.get("matte_method"),
+            "backgroundRgb": meta.get("background_rgb"),
             "selected": row["id"] == selected_id,
         }
 
@@ -1191,11 +1362,17 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
     def list_engines(self) -> dict[str, Any]:
         out = []
         for name in self.config.engines.image:
+            if name == "codex-cli":
+                model_name = self.config.codex.model
+            elif name == "local-mlx":
+                model_name = f"z-image-turbo-{self.config.local.model}"
+            else:
+                model_name = None
             info: dict[str, Any] = {
                 "name": name,
                 "role": "image",
                 "remote": name in self.config.engines.remote_engines,
-                "model": self.config.codex.model if name == "codex-cli" else None,
+                "model": model_name,
                 "capabilities": None,
                 "health": None,
             }
@@ -1210,7 +1387,16 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
                     "error": getattr(exc, "message", str(exc)),
                 }
             out.append(info)
-        return {"engines": out}
+        return {
+            "engines": out,
+            "fallback": list(self.config.engines.fallback),
+            "offline": self._offline_mode(),
+            "localOnlyAllowed": [
+                n
+                for n in self.config.engines.image
+                if n not in self.config.engines.remote_engines and not (n == "local-mlx" and not self.config.local.enabled)
+            ],
+        }
 
     def get_usage(self, since: str | None = None) -> dict[str, Any]:
         since_raw = None if since in (None, "", "all") else str(since)
@@ -1328,4 +1514,12 @@ class Service(StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxM
                 "sprites": int(counts["sprites"]),
             },
             "diskFreeGb": free_gb,
+            "offline": self._offline_mode(),
+            "fallback": list(self.config.engines.fallback),
+            "local": {
+                "enabled": self.config.local.enabled,
+                "model": self.config.local.model,
+                "matteBackend": self.config.local.matte_backend,
+                "offline": self._offline_mode(),
+            },
         }

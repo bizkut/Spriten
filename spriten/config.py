@@ -39,8 +39,33 @@ class ClaudeConfig:
 @dataclass(frozen=True)
 class EnginesConfig:
     image: tuple[str, ...] = ("codex-cli",)
+    fallback: tuple[str, ...] = ("codex-cli", "local-mlx")
     allow_metered: bool = False
     remote_engines: tuple[str, ...] = ("codex-cli", "claude-api", "claude-cli", "fm")
+
+
+@dataclass(frozen=True)
+class LocalConfig:
+    enabled: bool = True
+    model: str = "q8"  # q8 | q4 (mflux-community Z-Image Turbo quantized repos)
+    model_repo_q8: str = "mflux-community/z-image-turbo-mflux-q8"
+    model_repo_q4: str = "mflux-community/z-image-turbo-mflux-q4"
+    lora_repo: str = "tarn59/pixel_art_style_lora_z_image_turbo"
+    lora_file: str = "pixel_art_style_z_image_turbo.safetensors"
+    lora_scale: float = 0.8
+    bake_lora: bool = True
+    steps: int = 9
+    width: int = 768
+    height: int = 768
+    idle_unload_minutes: float = 10.0
+    max_working_set_gb: float = 18.0
+    min_free_gb: float = 1.5
+    matte_backend: str = "border"  # border | birefnet | auto
+    matte_repo: str = "onnx-community/BiRefNet_lite-ONNX"
+    matte_file: str = "onnx/model.onnx"
+    matte_input_size: int = 1024
+    offline: bool = False
+    small_text_encoder: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,6 +77,7 @@ class Config:
     engines: EnginesConfig = field(default_factory=EnginesConfig)
     codex: CodexConfig = field(default_factory=CodexConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
+    local: LocalConfig = field(default_factory=LocalConfig)
     source: Path | None = None
 
     @property
@@ -106,6 +132,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     defaults = EnginesConfig()
     engines = EnginesConfig(
         image=tuple(eng_raw.get("image", defaults.image)),
+        fallback=tuple(eng_raw.get("fallback", defaults.fallback)),
         allow_metered=bool(eng_raw.get("allow_metered", defaults.allow_metered)),
         remote_engines=tuple(eng_raw.get("remote_engines", defaults.remote_engines)),
     )
@@ -122,6 +149,30 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     )
     claude_raw = raw.get("claude", {}) or {}
     claude = ClaudeConfig(model=str(claude_raw.get("model", ClaudeConfig.model)))
+    loc_raw = raw.get("local", {}) or {}
+    ld = LocalConfig()
+    local = LocalConfig(
+        enabled=bool(loc_raw.get("enabled", ld.enabled)),
+        model=str(loc_raw.get("model", ld.model)),
+        model_repo_q8=str(loc_raw.get("model_repo_q8", ld.model_repo_q8)),
+        model_repo_q4=str(loc_raw.get("model_repo_q4", ld.model_repo_q4)),
+        lora_repo=str(loc_raw.get("lora_repo", ld.lora_repo)),
+        lora_file=str(loc_raw.get("lora_file", ld.lora_file)),
+        lora_scale=float(loc_raw.get("lora_scale", ld.lora_scale)),
+        bake_lora=bool(loc_raw.get("bake_lora", ld.bake_lora)),
+        steps=int(loc_raw.get("steps", ld.steps)),
+        width=int(loc_raw.get("width", ld.width)),
+        height=int(loc_raw.get("height", ld.height)),
+        idle_unload_minutes=float(loc_raw.get("idle_unload_minutes", ld.idle_unload_minutes)),
+        max_working_set_gb=float(loc_raw.get("max_working_set_gb", ld.max_working_set_gb)),
+        min_free_gb=float(loc_raw.get("min_free_gb", ld.min_free_gb)),
+        matte_backend=str(loc_raw.get("matte_backend", ld.matte_backend)),
+        matte_repo=str(loc_raw.get("matte_repo", ld.matte_repo)),
+        matte_file=str(loc_raw.get("matte_file", ld.matte_file)),
+        matte_input_size=int(loc_raw.get("matte_input_size", ld.matte_input_size)),
+        offline=bool(loc_raw.get("offline", ld.offline)),
+        small_text_encoder=bool(loc_raw.get("small_text_encoder", ld.small_text_encoder)),
+    )
     return Config(
         port=int(os.environ.get("SPRITEN_PORT", raw.get("port", Config.port))),
         data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR),
@@ -130,5 +181,6 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         engines=engines,
         codex=codex,
         claude=claude,
+        local=local,
         source=p.resolve(),
     )
