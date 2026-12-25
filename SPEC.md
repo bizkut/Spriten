@@ -79,6 +79,7 @@ run records provider, model id, params, raw output path and post-process version
 |---|---|---|
 | Text-to-image (sprites, tiles, VFX elements, style boards) | **codex-cli** (ChatGPT login, built-in `image_generation`, verified 30 s / 1254² PNG); **local-mlx** (Z-Image Turbo + pixel LoRA, FLUX.2 Klein drafts, Qwen-Image 2.1); optional metered APIs behind the same adapter | Codex: `gpt-6.1-terra` default, `gpt-6.1-sol` for structure-guide adherence; no seed/negative prompt; opaque plain/paper background → matte required; ~2 concurrent. Local: seed, img2img, ControlNet, LoRA, RGBA, offline. |
 | Reference / edit / structure-guided generation | **codex-cli** with `-i` (style reference + PIL-drawn structure guide); local Qwen-Image 2.1 / FLUX 3 Klein reference edit; optional APIs | Codex prompt text must precede `-i`; output first lands in `~/.codex/generated_images/<session>/`, copy out; marker-colour regions for recolourable variants; explain every guide colour in the prompt and demand no guide lines in the final. |
+| Prompt compile, style-bible extraction, pack-cell labelling, map planning, QA review | **claude-api** (credential detected; enable only after `doctor` minimal request passes; vision + JSON; metered) or optional **claude-cli** (Claude Code subscription login); codex-cli text; local Qwen3 4B/8B + Qwen3-VL 4B/8B; Apple `fm` PCC (off-device; not allowed for `localOnly`) | Claude API / Claude Code are text + vision only — no raster image output. Claude API is metered; `claude-cli` uses the subscription login. Neither is an image backend; both are remote engines denied for `localOnly`. |
 | Matting | local BiRefNet / RMBG-2.0 (onnxruntime); skipped if engine returns RGBA | Needed for all codex-cli output. |
 | Music / SFX | local ACE-Step 1.5 Turbo 2B (MIT) via MLX; Stable Audio 3 Small optional | No music provider integrated initially. |
 | Premium animation video (optional) | local LTX/Wan-class MLX or an API video provider | Later phase. |
@@ -161,10 +162,13 @@ music   = ["local-music"]
 matting = ["local-matting"]
 
 allowMetered  = false                    # opt-in per meter API (claude-api etc.)
+remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]  # fm = Apple PCC, off-device
 ```
 
 - **`localOnly` projects** (or a `--local-only` request): the router hard-filters
   every chain to engines NOT in `remote_engines` → only `local-mlx`, `local-llm`,
+  `local-vlm`, `local-music`, `local-matting` may run. `codex-cli`, `claude-api`,
+  `claude-cli` and `fm` are denied with `ENGINE_UNAVAILABLE` if no local engine is usable. No
   request metadata, prompt or image leaves the machine.
 - Engine choice is **pinned per project** (`projects.engineId`); switching requires
   an explicit override. Mixing engines inside one project drifts style and is
@@ -713,6 +717,7 @@ Decisions to lock after Phase 0 bench:
   `text = [claude-api, local-llm]`, `vision = [claude-api, local-vlm]`,
   `music = [local-music]`, `matting = [local-matting]`. Every chain is config- and
   project-overridable. `localOnly` projects hard-filter to local engines only
+  (`remote_engines = [codex-cli, claude-api, claude-cli, fm]` is denied; `fm` is off-device).
 - **Image/edit primary:** `codex-cli` — `gpt-6.1-terra` default, `gpt-6.1-sol` for
   structure-guide-critical geometry; ChatGPT login, no API key. Subject to the
   plan's usage limits/terms, not assumed unlimited or free of limits.
