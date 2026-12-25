@@ -301,11 +301,11 @@ OPERATIONS: dict[str, dict[str, Any]] = {
     "editMap": {
         "method": "POST",
         "path": "/v1/maps/{mapId}/ai-edit",
-        "summary": "Deterministically re-plan a region of a map",
+        "summary": "Region edit with bounded keyword intents (clear/path/add_decor/block; otherwise deterministic re-plan)",
         "phase": 3,
         "pathParams": ["mapId"],
         "body": {
-            "instruction": "string",
+            "instruction": "string: keywords choose intent (clear/open/plaza/remove, path/road/bridge, tree/forest/plant/decor/rock, water/wall/block/cliff); unknown -> deterministic re-plan",
             "x": "integer (optional region x)",
             "y": "integer (optional region y)",
             "width": "integer (optional region width)",
@@ -375,7 +375,7 @@ OPERATIONS: dict[str, dict[str, Any]] = {
     "generateMusic": {
         "method": "POST",
         "path": "/v1/music",
-        "summary": "Start an async music job (procedural synth; local LLM skipped)",
+        "summary": "Start an async music job (explicit procedural-synth engine; no local LLM)",
         "phase": 3,
         "pathParams": [],
         "body": {
@@ -394,7 +394,7 @@ OPERATIONS: dict[str, dict[str, Any]] = {
     "getMusic": {
         "method": "GET",
         "path": "/v1/music/{musicId}",
-        "summary": "Poll a music job (status, formats, loop seam metrics)",
+        "summary": "Poll a music job (status, formats, loopSeam + encodedLoopSeam metrics)",
         "phase": 3,
         "pathParams": ["musicId"],
     },
@@ -409,7 +409,7 @@ OPERATIONS: dict[str, dict[str, Any]] = {
     "downloadMusic": {
         "method": "GET",
         "path": "/v1/music/{musicId}/download",
-        "summary": "Download a music track (format=wav|flac|ogg)",
+        "summary": "Stream music audio bytes (format=wav|flac|ogg); MCP download_music returns file metadata",
         "phase": 3,
         "pathParams": ["musicId"],
         "query": ["format"],

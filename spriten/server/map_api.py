@@ -419,6 +419,29 @@ class MapMixin:
         )
         return self._map_doc(self._load_map_row(map_id))
 
+    @staticmethod
+    def _edit_intent(instruction: str) -> str:
+        """Bounded keyword mapping from a natural-language edit request to a map operation."""
+        text = (instruction or "").lower()
+        if "clear a path" in text or "clear path" in text:
+            return "path"
+        groups: list[tuple[str, tuple[str, ...]]] = [
+            ("path", ("path", "road", "trail", "bridge", "corridor", "walkway")),
+            ("clear", ("clear", "empty", "plaza", "open", "remove", "flatten")),
+            ("add_decor", ("tree", "trees", "forest", "plant", "bush", "flower", "decor", "props", "rock", "rocks", "grass")),
+            ("block", ("water", "river", "pond", "lake", "lava", "wall", "block", "obstacle", "cliff", "pit", "chasm", "fence")),
+        ]
+        best: tuple[int, int, str] | None = None
+        for intent, words in groups:
+            for word in words:
+                idx = text.find(word)
+                if idx == -1:
+                    continue
+                key = (idx, -len(word))
+                if best is None or key < (best[0], best[1]):
+                    best = (key[0], key[1], intent)
+        return best[2] if best is not None else "replan"
+
     def edit_map(self, map_id: str, payload: Any) -> dict[str, Any]:
         row = self._load_map_row(map_id)
         p = v.require_payload(payload or {})
@@ -453,30 +476,139 @@ class MapMixin:
 
         edit_count = int(meta.get("editCount") or 0) + 1
         edit_seed = (int(row["seed"]) + edit_count * 7919 + (_stable_text_hash(instruction) & 0xFFFF)) & 0x7FFFFFFF
-        sub = mapgen.compose_map(
-            width=rw,
-            height=rh,
-            layout=row["layout"],
-            seed=edit_seed,
-            ground_indices=ground_indices,
-            feature_indices=feature_indices,
-            method=mapgen.method_for_layout(row["layout"]),
-        )
         layers = json.loads(row["layers_json"])
-        for layer_name in ("ground", "decor", "overlay", "collision"):
-            src = sub["layers"][layer_name]
+        intent = self._edit_intent(instruction)
+        if intent == "add_decor" and not feature_indices:
+            intent = "replan"
+        applied: dict[str, Any] = {}
+        sub_method: str | None = None
+
+        if intent == "clear":
+            cleared_collision = cleared_decor = cleared_overlay = 0
             for yy in range(rh):
-                dst_row = layers[layer_name][ry + yy]
-                src_row = src[yy]
                 for xx in range(rw):
-                    dst_row[rx + xx] = src_row[xx]
-        # Keep the edited region border walkable so it connects to the surrounding map.
-        if rw <= width and rh <= height:
+                    ly, lx = ry + yy, rx + xx
+                    if layers["collision"][ly][lx] != 0:
+                        cleared_collision += 1
+                    layers["collision"][ly][lx] = 0
+                    if layers["decor"][ly][lx] != -1:
+                        cleared_decor += 1
+                        layers["decor"][ly][lx] = -1
+                    if layers["overlay"][ly][lx] != -1:
+                        cleared_overlay += 1
+                        layers["overlay"][ly][lx] = -1
+            applied = {
+                "collisionCleared": cleared_collision,
+                "decorCleared": cleared_decor,
+                "overlayCleared": cleared_overlay,
+            }
+        elif intent == "path":
+            horizontal = rw >= rh
+            cleared_decor = cleared_overlay = 0
+            path_cells = 0
+            if horizontal:
+                y = ry + rh // 2
+                for x in range(rx, rx + rw):
+                    layers["collision"][y][x] = 0
+                    if layers["decor"][y][x] != -1:
+                        cleared_decor += 1
+                        layers["decor"][y][x] = -1
+                    if layers["overlay"][y][x] != -1:
+                        cleared_overlay += 1
+                        layers["overlay"][y][x] = -1
+                    path_cells += 1
+            else:
+                x = rx + rw // 2
+                for y in range(ry, ry + rh):
+                    layers["collision"][y][x] = 0
+                    if layers["decor"][y][x] != -1:
+                        cleared_decor += 1
+                        layers["decor"][y][x] = -1
+                    if layers["overlay"][y][x] != -1:
+                        cleared_overlay += 1
+                        layers["overlay"][y][x] = -1
+                    path_cells += 1
+            applied = {
+                "pathCells": path_cells,
+                "orientation": "horizontal" if horizontal else "vertical",
+                "decorCleared": cleared_decor,
+                "overlayCleared": cleared_overlay,
+            }
+        elif intent == "add_decor":
+            candidates = [
+                (yy, xx)
+                for yy in range(rh)
+                for xx in range(rw)
+                if layers["collision"][ry + yy][rx + xx] == 0
+            ]
+            candidates.sort(key=lambda yx: mapgen._stable_cell_hash(edit_seed, rx + yx[1], ry + yx[0], 313))
+            max_add = max(1, (rw * rh) // 6)
+            added = 0
+            for yy, xx in candidates:
+                if added >= max_add:
+                    break
+                ly, lx = ry + yy, rx + xx
+                if layers["decor"][ly][lx] != -1:
+                    continue
+                adjacent = False
+                for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    ny, nx = ly + dy, lx + dx
+                    if 0 <= ny < height and 0 <= nx < width and layers["decor"][ny][nx] != -1:
+                        adjacent = True
+                        break
+                if adjacent:
+                    continue
+                idx = feature_indices[mapgen._stable_cell_hash(edit_seed, lx, ly, 331) % len(feature_indices)]
+                layers["decor"][ly][lx] = int(idx)
+                added += 1
+            applied = {
+                "featuresAdded": added,
+                "featureTiles": len(feature_indices),
+                "candidateCells": len(candidates),
+            }
+        elif intent == "block":
+            blocked = cleared_decor = cleared_overlay = 0
+            for yy in range(rh):
+                for xx in range(rw):
+                    ly, lx = ry + yy, rx + xx
+                    if layers["collision"][ly][lx] == 0:
+                        blocked += 1
+                    layers["collision"][ly][lx] = 1
+                    if layers["decor"][ly][lx] != -1:
+                        cleared_decor += 1
+                        layers["decor"][ly][lx] = -1
+                    if layers["overlay"][ly][lx] != -1:
+                        cleared_overlay += 1
+                        layers["overlay"][ly][lx] = -1
+            applied = {
+                "blockedCells": blocked,
+                "decorCleared": cleared_decor,
+                "overlayCleared": cleared_overlay,
+            }
+        else:  # replan: deterministic region re-composition
+            intent = "replan"
+            sub = mapgen.compose_map(
+                width=rw,
+                height=rh,
+                layout=row["layout"],
+                seed=edit_seed,
+                ground_indices=ground_indices,
+                feature_indices=feature_indices,
+                method=mapgen.method_for_layout(row["layout"]),
+            )
+            sub_method = sub["meta"]["method"]
+            for layer_name in ("ground", "decor", "overlay", "collision"):
+                src = sub["layers"][layer_name]
+                for yy in range(rh):
+                    dst_row = layers[layer_name][ry + yy]
+                    src_row = src[yy]
+                    for xx in range(rw):
+                        dst_row[rx + xx] = src_row[xx]
+            # Keep the re-planned region border walkable so it connects to the surrounding map.
             for yy in range(rh):
                 for xx in range(rw):
                     if yy in (0, rh - 1) or xx in (0, rw - 1):
                         lx, ly = rx + xx, ry + yy
-                        # Only clear collision when the adjacent outside cell is walkable or region is full map.
                         if (rw == width and rh == height) or (
                             (lx > 0 and layers["collision"][ly][lx - 1] == 0)
                             or (lx < width - 1 and layers["collision"][ly][lx + 1] == 0)
@@ -484,6 +616,10 @@ class MapMixin:
                             or (ly < height - 1 and layers["collision"][ly + 1][lx] == 0)
                         ):
                             layers["collision"][ly][lx] = 0
+            applied = {
+                "rooms": sub["meta"].get("roomCount"),
+                "features": sub["meta"].get("featureCount"),
+            }
         # Guarantee connected walkability: keep only the largest walkable component.
         import numpy as np
 
@@ -502,9 +638,11 @@ class MapMixin:
         meta["editCount"] = edit_count
         meta["lastEdit"] = {
             "instruction": instruction,
+            "intent": intent,
             "region": {"x": rx, "y": ry, "width": rw, "height": rh},
             "seed": edit_seed,
-            "method": sub["meta"]["method"],
+            "method": sub_method or f"semantic:{intent}",
+            "applied": applied,
         }
         preview_rel = self._write_map_preview(map_id, row["project_id"], layers, row["layout"], tileset)
         now = utcnow()

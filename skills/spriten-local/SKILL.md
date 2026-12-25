@@ -190,9 +190,24 @@ defaults to built-in style materials or the newest compatible custom pack).
 - Same `seed` + pack + dimensions reproduce identical layers.
 - `get_map(mapId)`, `list_maps(projectId?)`, `update_map(mapId, name?, prompt?,
   layers?)`, `delete_map(mapId)`.
-- `edit_map(mapId, instruction?, x?, y?, width?, height?)` — deterministically
-  re-plans the region (or a default half-map block) and keeps walkability
-  connected (`meta.editCount`, `meta.lastEdit`).
+- `edit_map(mapId, instruction?, x?, y?, width?, height?)` — bounded keyword
+  intents applied to the region (or a default half-map block), keeping
+  walkability connected (`meta.editCount`, `meta.lastEdit` with `intent`,
+  `method`, `applied` counts):
+  - `clear` / `empty` / `plaza` / `open` / `remove` / `flatten` → make region
+    walkable, clear decor/overlay (`collisionCleared`, `decorCleared`,
+    `overlayCleared`).
+  - `path` / `road` / `trail` / `bridge` / `corridor` / `walkway` → carve a
+    1-cell corridor across the region (`pathCells`, `orientation`).
+  - `tree` / `trees` / `forest` / `plant` / `bush` / `flower` / `decor` /
+    `props` / `rock` / `grass` → scatter feature tiles on walkable cells
+    (`featuresAdded`; falls back to re-plan if the pack has no feature tiles).
+  - `water` / `river` / `pond` / `lake` / `lava` / `wall` / `block` /
+    `obstacle` / `cliff` / `pit` / `chasm` / `fence` → block region cells
+    (`blockedCells`; walkable area is pruned to the largest connected component).
+  - Anything else → deterministic region re-plan (`method: iso_scatter|bsp`,
+    `applied.rooms/features`). This is bounded keyword interpretation, not an
+    open-ended AI planner.
 - `export_map(mapId, format="json"|"tmx"|"godot")` — files under
   `exports/<format>/`:
   - `json`: `map.json` (portable layers + tileset metadata) + `tileset.png` +
@@ -219,10 +234,11 @@ defaults to built-in style materials or the newest compatible custom pack).
 - `get_vfx(vfxId)` (inline sheet), `list_vfx(projectId?)`. AI-drawn VFX
   (`create_ai_vfx`, elements) is Phase 5.
 
-## Step 8 — music (procedural synth; no local LLM)
+## Step 8 — music (explicit `procedural-synth` engine; no local LLM)
 
-Music uses the deterministic `procedural-synth` engine (ACE-Step 1.5 MLX is
-skipped per user directive; `meta.aceStepAvailable=false`).
+Music uses the explicit deterministic `procedural-synth` engine (no model; local
+LLM/ACE-Step skipped per user directive; `engine="procedural-synth"`,
+`meta.aceStepAvailable=false`, ACE-Step deferred).
 
 - `generate_music(projectId, prompt, loop=false, bars=1..32 (default 16 when loop),
   bpm=40..220 (default 100), key?, durationSeconds=2..120 (default 30, non-loop),
@@ -232,6 +248,8 @@ skipped per user directive; `meta.aceStepAvailable=false`).
   extra tail, trims at the bar boundary, equal-power crossfades the seam and adds
   a 2 ms declick; `loopSeam` reports `seamDiff`, `clickThreshold`, `ok`,
   `seamDiff <= clickThreshold`, `bars`, `bpm`, `fadeSamples`, `declickSamples`.
+  `encodedLoopSeam` re-checks the seam on the final encoded→decoded WAV/FLAC/OGG
+  artifacts (`encodedLoopSeam.ok` requires all three; lossy OGG verified).
 - Formats: `wav` (48 kHz stereo PCM24), `flac`, `ogg` (Vorbis); `downloadUrl`
   points at the WAV. `download_music(musicId, format="wav"|"flac"|"ogg")` returns
   path/url/size (HTTP: `GET /v1/music/{id}/download?format=`).
@@ -267,5 +285,6 @@ skipped per user directive; `meta.aceStepAvailable=false`).
 
 ## Not yet available (Phase 4+)
 
-Local MLX image engine (`local-mlx`, offline/`localOnly`), ACE-Step music,
-AI-drawn VFX/elements, 3D/Character Studio.
+Local MLX image engine (`local-mlx`, offline/`localOnly`), ACE-Step music
+(deferred; music currently uses explicit `procedural-synth`), AI-drawn
+VFX/elements, 3D/Character Studio.

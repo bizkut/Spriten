@@ -420,17 +420,61 @@ def test_map_compose_exports_and_roundtrip(tmp_path):
         up2 = svc.update_map(m["id"], {"layers": layered})
         assert up2["layers"]["decor"][0][0] == -1
 
-        # edit_map: region re-planned, still connected, history recorded.
+        # edit_map: semantic intent "clear" makes the region walkable and clears decor/overlay.
         ed = svc.edit_map(m["id"], {"instruction": "open a clearing", "x": 1, "y": 1, "width": 4, "height": 3})
         assert ed["meta"]["editCount"] == 1
         assert ed["meta"]["walkableConnected"] is True
-        assert ed["meta"]["lastEdit"]["region"] == {"x": 1, "y": 1, "width": 4, "height": 3}
-        assert ed["meta"]["lastEdit"]["instruction"] == "open a clearing"
-        assert ed["layers"]["collision"] != up2["layers"]["collision"]
+        le = ed["meta"]["lastEdit"]
+        assert le["region"] == {"x": 1, "y": 1, "width": 4, "height": 3}
+        assert le["instruction"] == "open a clearing"
+        assert le["intent"] == "clear" and le["method"] == "semantic:clear"
+        assert "collisionCleared" in le["applied"] and "decorCleared" in le["applied"]
+        for ly in range(1, 4):
+            for lx in range(1, 5):
+                assert ed["layers"]["collision"][ly][lx] == 0
+                assert ed["layers"]["decor"][ly][lx] == -1
+                assert ed["layers"]["overlay"][ly][lx] == -1
         w2 = np.array([[c == 0 for c in r] for r in ed["layers"]["collision"]], dtype=bool)
         assert mapgen._connected(w2)[1] is True
-        ed2 = svc.edit_map(m["id"], {"instruction": "add decor"})
+
+        # add_decor scatters feature tiles on walkable cells in the region.
+        decor_before = sum(v >= 0 for row in ed["layers"]["decor"] for v in row)
+        ed2 = svc.edit_map(m["id"], {"instruction": "add trees", "x": 0, "y": 0, "width": 8, "height": 6})
         assert ed2["meta"]["editCount"] == 2 and ed2["meta"]["walkableConnected"] is True
+        le2 = ed2["meta"]["lastEdit"]
+        assert le2["intent"] == "add_decor" and le2["method"] == "semantic:add_decor"
+        assert le2["applied"]["featuresAdded"] >= 1
+        decor_after = sum(v >= 0 for row in ed2["layers"]["decor"] for v in row)
+        assert decor_after > decor_before
+        assert ed2["layers"]["collision"] == ed["layers"]["collision"]
+
+        # path carves a 1-cell corridor across the region.
+        ed3 = svc.edit_map(m["id"], {"instruction": "make a path through the ruins", "x": 0, "y": 0, "width": 8, "height": 6})
+        le3 = ed3["meta"]["lastEdit"]
+        assert le3["intent"] == "path" and le3["applied"]["orientation"] == "horizontal"
+        assert le3["applied"]["pathCells"] == 8
+        mid_y = 3
+        assert all(ed3["layers"]["collision"][mid_y][x] == 0 for x in range(8))
+        assert ed3["meta"]["walkableConnected"] is True
+
+        # block fills the region with collision (water/wall) while staying connected.
+        ed4 = svc.edit_map(m["id"], {"instruction": "fill with water", "x": 2, "y": 2, "width": 3, "height": 2})
+        le4 = ed4["meta"]["lastEdit"]
+        assert le4["intent"] == "block" and le4["method"] == "semantic:block"
+        assert le4["applied"]["blockedCells"] >= 1
+        for ly in range(2, 4):
+            for lx in range(2, 5):
+                assert ed4["layers"]["collision"][ly][lx] == 1
+        assert ed4["meta"]["walkableConnected"] is True
+
+        # Unknown instruction falls back to deterministic region re-plan.
+        ed5 = svc.edit_map(m["id"], {"instruction": "make it mysterious", "x": 1, "y": 1, "width": 4, "height": 3})
+        le5 = ed5["meta"]["lastEdit"]
+        assert le5["intent"] == "replan" and le5["method"] == "iso_scatter"
+        assert ed5["meta"]["walkableConnected"] is True
+        # "clear a path" phrasing maps to path.
+        assert svc._edit_intent("clear a path to the shrine") == "path"
+        assert svc._edit_intent("remove the trees") == "clear"
 
         # Top-down map from a top-down pack; default pack resolution; tiny map bounds.
         tground = svc.generate_tile(
@@ -736,6 +780,11 @@ def test_music_service_async_download_and_validation(tmp_path):
         assert abs(got["durationSeconds"] - 38.4) < 1e-3
         seam = got["loopSeam"]
         assert seam["ok"] is True and seam["seamDiff"] <= seam["clickThreshold"]
+        enc = got["encodedLoopSeam"]
+        assert enc["ok"] is True
+        for fmt in ("wav", "flac", "ogg"):
+            assert enc[fmt]["ok"] is True and enc[fmt]["seamDiff"] <= enc[fmt]["clickThreshold"]
+        assert enc["wav"]["seamDiff"] == 0.0
         for fmt in ("wav", "flac", "ogg"):
             f = got["formats"][fmt]
             assert Path(f["path"]).is_file() and f["sizeBytes"] > 1000
@@ -763,7 +812,7 @@ def test_music_service_async_download_and_validation(tmp_path):
         )
         assert short_done["status"] == "succeeded"
         assert short_done["loop"] is False and abs(short_done["durationSeconds"] - 2.5) < 1e-3
-        assert short_done["loopSeam"] is None
+        assert short_done["loopSeam"] is None and short_done["encodedLoopSeam"] is None
 
         # Failure path: worker records failed job + error, webhook payload fire.
         import spriten.server.music_api as music_api_mod
@@ -833,8 +882,10 @@ def test_http_phase3_routes(tmp_path):
         assert client.get(f"/v1/maps").json()["count"] == 1
         up = client.patch(f"/v1/maps/{map_id}", json={"name": "HTTP map 2"})
         assert up.status_code == 200 and up.json()["name"] == "HTTP map 2"
-        ed = client.post(f"/v1/maps/{map_id}/ai-edit", json={"instruction": "more trees", "x": 1, "y": 1, "width": 3, "height": 3})
+        ed = client.post(f"/v1/maps/{map_id}/ai-edit", json={"instruction": "open a clearing", "x": 1, "y": 1, "width": 3, "height": 3})
         assert ed.status_code == 200 and ed.json()["meta"]["editCount"] == 1
+        assert ed.json()["meta"]["lastEdit"]["intent"] == "clear"
+        assert all(ed.json()["layers"]["collision"][y][x] == 0 for y in range(1, 4) for x in range(1, 4))
         for fmt, fname in (("json", "map.json"), ("tmx", "map.tmx"), ("godot", "tileset.tres")):
             ex = client.get(f"/v1/maps/{map_id}/export/{fmt}")
             assert ex.status_code == 200, ex.text

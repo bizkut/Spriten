@@ -263,6 +263,12 @@ async def run(args: argparse.Namespace) -> int:
                 {"mapId": map_id, "instruction": "open a small clearing", "x": 1, "y": 1, "width": 4, "height": 3},
             )
             assert ed["meta"]["editCount"] == 1 and ed["meta"]["walkableConnected"] is True
+            assert ed["meta"]["lastEdit"]["intent"] == "clear"
+            assert ed["meta"]["lastEdit"]["method"] == "semantic:clear"
+            for ly in range(1, 4):
+                for lx in range(1, 5):
+                    assert ed["layers"]["collision"][ly][lx] == 0
+                    assert ed["layers"]["decor"][ly][lx] == -1
             w2 = np.array([[c == 0 for c in r] for r in ed["layers"]["collision"]], dtype=bool)
             assert mapgen._connected(w2)[1] is True
             print("map composed + deterministic + ai-edit keeps connected walkability", flush=True)
@@ -408,6 +414,10 @@ async def run(args: argparse.Namespace) -> int:
             assert m and m["status"] == "succeeded", m
             seam = m["loopSeam"]
             assert seam["ok"] is True and seam["seamDiff"] <= seam["clickThreshold"], seam
+            enc = m.get("encodedLoopSeam")
+            assert enc and enc["ok"] is True, enc
+            for fmt_key in ("wav", "flac", "ogg"):
+                assert enc[fmt_key]["ok"] is True and enc[fmt_key]["seamDiff"] <= enc[fmt_key]["clickThreshold"], enc[fmt_key]
             assert m["loop"] is True and m["bars"] == 16 and m["bpm"] == 100.0
             assert abs(m["durationSeconds"] - 38.4) < 1e-3
             assert m["engine"] == "procedural-synth" and m["model"] is None and m["meta"]["aceStepAvailable"] is False
@@ -421,7 +431,8 @@ async def run(args: argparse.Namespace) -> int:
             assert lm["count"] >= 1
             print(
                 "music loop 16 bars @100 bpm: seamDiff", seam["seamDiff"], "<= threshold", seam["clickThreshold"],
-                "(ratio", seam["ratio"], ") formats wav/flac/ogg ok [engine procedural-synth; ACE-Step skipped per user directive]",
+                "(ratio", seam["ratio"], ") encoded ogg seam", enc["ogg"]["seamDiff"], "<= threshold", enc["ogg"]["clickThreshold"],
+                "formats wav/flac/ogg ok [engine procedural-synth; local LLM skipped per user directive]",
                 flush=True,
             )
 
@@ -473,7 +484,12 @@ async def run(args: argparse.Namespace) -> int:
                 "music": {
                     "musicId": mid, "engine": m["engine"], "aceStepAvailable": False,
                     "loop": True, "bars": 16, "bpm": 100.0, "durationSeconds": m["durationSeconds"],
-                    "loopSeam": seam, "formats": {k: v["path"] for k, v in m["formats"].items()},
+                    "loopSeam": seam,
+                    "encodedLoopSeam": {
+                        k: {"seamDiff": enc[k]["seamDiff"], "clickThreshold": enc[k]["clickThreshold"], "ok": enc[k]["ok"]}
+                        for k in ("wav", "flac", "ogg")
+                    },
+                    "formats": {k: v["path"] for k, v in m["formats"].items()},
                     "download": dl["path"],
                 },
             }

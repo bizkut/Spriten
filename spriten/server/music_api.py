@@ -81,6 +81,7 @@ class MusicMixin:
             "formats": formats,
             "downloadUrl": wav["url"] if wav else None,
             "loopSeam": meta.get("loopSeam"),
+            "encodedLoopSeam": meta.get("encodedLoopSeam"),
             "stats": meta.get("stats"),
             "meta": meta,
             "createdAt": row["created_at"],
@@ -276,6 +277,17 @@ class MusicMixin:
             stats = music_pipe.audio_stats(final, sr)
             paths = music_pipe.write_formats(final, sr, workdir, "music")
             actual_duration = len(final) / sr
+            # Verify loop seam on the final encoded/decoded artifacts too (lossy OGG can
+            # in principle reintroduce a boundary discontinuity).
+            encoded_seam: dict[str, Any] | None = None
+            if loop:
+                encoded_seam = {}
+                for fmt_key, fmt_path in paths.items():
+                    dec_audio, dec_sr = music_pipe.load_audio(fmt_path)
+                    encoded_seam[fmt_key] = music_pipe.loop_seam_metrics(dec_audio, dec_sr)
+                encoded_seam["ok"] = all(
+                    bool(encoded_seam[f].get("ok")) for f in ("wav", "flac", "ogg")
+                )
             meta = {
                 "musicId": music_id,
                 "projectId": gen["project_id"],
@@ -301,6 +313,7 @@ class MusicMixin:
                 "loop": loop,
                 "bars": bars,
                 "loopSeam": seam,
+                "encodedLoopSeam": encoded_seam,
                 "stats": stats,
                 "formats": {k: self.store.rel(pth) for k, pth in paths.items()},
                 "createdAt": utcnow(),

@@ -217,16 +217,17 @@ changes output deterministically.
    cellular noise / iso scatter), layers ground/decor/overlay/collision, connected
    walkability, edge autotiling, feature placement, preview PNG render; fields
    name, width, height, dimensions 1–64; `create_map`, `list_maps`, `get_map`,
-   `update_map`, `edit_map` (ai-edit re-plan region), `delete_map`, `export_map`
+   `update_map`, `edit_map` (bounded keyword intents clear/path/add_decor/block,
+   else deterministic region re-plan), `delete_map`, `export_map`
    (json, tmx, godot). 3D planet/world maps are out of scope.
-3. Music: install `mlx-audio`; `engines/music.py` running ACE-Step 1.5 Turbo 2B
-   (MLX, MIT) → 48 kHz stereo; loop mode = extra bars → bar-boundary trim →
-   crossfade seam; export FLAC (Sprixen parity) + WAV/OGG + loop metadata, download
-   endpoint. Tools `generate_music`, `get_music`, `list_music`, `download_music`;
-   optional `webhookUrl` (`music.completed|failed`).
-   **Implemented deviation (2026-12-25):** user directive "skip local LLM" —
-   music uses a deterministic procedural synth engine (no model) behind the same
-   job/loop/export API; ACE-Step 1.5 MLX is not executed (`aceStepAvailable=false`).
+3. Music (implemented with the explicit `procedural-synth` engine; local LLM
+   skipped per user directive — ACE-Step 1.5 MLX deferred, not claimed):
+   `engines/music.py` deterministic 48 kHz stereo synth → loop mode = extra tail →
+   bar-boundary trim → equal-power crossfade + 2 ms declick; export FLAC
+   (Sprixen parity) + WAV/OGG + loop metadata; seam re-checked on encoded→decoded
+   WAV/FLAC/OGG; download endpoint. Tools `generate_music`, `get_music`,
+   `list_music`, `download_music`; optional `webhookUrl`
+   (`music.completed|failed`).
 4. VFX (`pipeline/vfx.py`): procedural particle/sheet renderer presets (flame,
    ember, smoke, spark, leaf, rune, dust, splash, …; catalogue matching Sprixen's
    ~43 families), transparent WebM (VP9 alpha) + PNG sequence + ZIP + Godot 3D
@@ -374,10 +375,13 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
     (top_down BSP rooms+corridors, isometric iso_scatter / cellular), layers
     ground/decor/overlay/collision, connected walkability verified, neighbor-mask
     variant autotiling, feature placement; preview PNG render (2:1 iso painter
-    order); `create_map`/`list_maps`/`get_map`/`update_map`/`edit_map` (region
-    re-plan keeping largest connected component)/`delete_map`/`export_map`
-    (json round-trip, TMX with 3 layers + collision objectgroup, Godot TileSet
-    `.tres` + atlas + map.json loaded in headless Godot 4.8). Dimensions 1–64.
+    order); `create_map`/`list_maps`/`get_map`/`update_map`/`edit_map`/`delete_map`/
+    `export_map` (json round-trip, TMX with 3 layers + collision objectgroup,
+    Godot TileSet `.tres` + atlas + map.json loaded in headless Godot 4.8).
+    Dimensions 1–64. `edit_map` uses bounded keyword intents on the region
+    (`clear`, `path`, `add_decor`, `block`) and falls back to deterministic
+    region re-plan; applied counts recorded in `meta.lastEdit`; walkability is
+    pruned to the largest connected component.
   - VFX (`pipeline/vfx.py`, `server/vfx_api.py`): 43 procedural presets across 8
     families (flame, particles, puff, rune, burst, ring, splash, streak);
     deterministic RGBA frames, horizontal sheet, VP9 WebM with alpha
@@ -386,20 +390,25 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
     `list_vfx_presets`, `get_vfx_capabilities`, `create_vfx`, `get_vfx`, `list_vfx`.
     AI-drawn VFX deferred to Phase 5.
   - Music (`engines/music.py`, `pipeline/music.py`, `server/music_api.py`): async
-    job kind `music`; procedural synth (48 kHz stereo, prompt style/key/bpm/seed)
-    → loop = extra tail + bar-boundary trim + equal-power crossfade + 2 ms declick
-    → WAV/FLAC/OGG + loop metadata; `generate_music`, `get_music`, `list_music`,
-    `download_music`, `/v1/music/{id}/download`; `music.completed|failed` webhooks;
-    idempotent `requestId`. **Deviation:** user directive "skip local LLM" —
-    ACE-Step 1.5 MLX was not installed/run; `engine="procedural-synth"`,
-    `aceStepAvailable=false`; the ACE-Step adapter is deferred.
+    job kind `music`; explicit `procedural-synth` engine (48 kHz stereo,
+    prompt style/key/bpm/seed; no model, local LLM skipped per user directive) →
+    loop = extra tail + bar-boundary trim + equal-power crossfade + 2 ms declick →
+    WAV/FLAC/OGG + loop metadata; `loopSeam` pre-encode and `encodedLoopSeam`
+    re-checked on decoded WAV/FLAC/OGG; `generate_music`, `get_music`,
+    `list_music`, `download_music`, `/v1/music/{id}/download`;
+    `music.completed|failed` webhooks; idempotent `requestId`.
+    `engine="procedural-synth"`, `aceStepAvailable=false`; ACE-Step 1.5 MLX is
+    deferred/not claimed.
   - Tests: 40 passed (7 new Phase 3 tests: tile seam/iso pipeline, style-locked
-    tiles + packs, maps + exports + Godot TileSet + round-trip, VFX render/WebM
-    alpha/Godot billboard, 16-bar loop seam + formats, async music service +
-    validation/failure, HTTP Phase 3 routes).
+    tiles + packs, maps + exports + Godot TileSet + round-trip + semantic edit
+    intents clear/path/add_decor/block/replan, VFX render/WebM alpha/Godot
+    billboard, 16-bar loop seam + encoded OGG/FLAC seam + formats, async music
+    service + validation/failure, HTTP Phase 3 routes).
   - Real MCP gate (`tools/phase3_gate.py`, standalone MCP stdio client): PASS —
     real Codex style board + style lock → real tiles (top-down 64×64 seam ok,
-    iso 64×32 exact diamond + lattice tiling, object tile) → iso map + edits +
-    JSON/TMX/Godot exports (Godot TileSet loads) → VFX flame VP9 alpha + Godot
-    billboard → 16-bar music loop seam ≤ click threshold + FLAC/WAV/OGG download.
+    iso 64×32 exact diamond + lattice tiling, object tile) → iso map + semantic
+    clear edit (region walkable, connected) + JSON/TMX/Godot exports (Godot
+    TileSet loads) → VFX flame VP9 alpha + Godot billboard → 16-bar music loop
+    seam ≤ click threshold (pre-encode seamDiff 0.0; decoded OGG seam 0.0095 ≤
+    threshold 0.2687) + FLAC/WAV/OGG download.
 - Next: Phase 4 — local MLX engine + offline/localOnly.
