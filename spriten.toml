@@ -2,6 +2,10 @@ port = 8787
 data_dir = "/Volumes/Thunder/AI/Spriten/var"
 models_dir = "/Volumes/Thunder/AI/Spriten/models"
 
+[server]
+host = "127.0.0.1"
+max_active_jobs = 5
+
 [engines]
 image = ["codex-cli"]
 allow_metered = false

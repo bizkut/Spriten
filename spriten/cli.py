@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import time
@@ -126,12 +127,100 @@ def _emit_doctor(report: dict[str, Any], as_json: bool) -> None:
     if "smoke" in checks:
         s = checks["smoke"]
         if s.get("ok"):
-            print(
-                f"smoke: ok {s['width']}x{s['height']} {s['duration_s']}s -> {s['path']}"
-            )
+            print(f"smoke: ok {s['width']}x{s['height']} {s['duration_s']}s -> {s['path']}")
         else:
             print(f"smoke: FAIL ({s.get('error')})")
     print(f"doctor: {'OK' if report.get('ok') else 'FAIL'}")
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    if args.config:
+        os.environ["SPRITEN_CONFIG"] = str(Path(args.config).expanduser().resolve())
+    if args.port:
+        os.environ["SPRITEN_PORT"] = str(args.port)
+    if args.host:
+        os.environ["SPRITEN_HOST"] = args.host
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as exc:
+        print(f"spriten: {exc}", file=sys.stderr)
+        return 1
+    cfg.ensure_dirs()
+    import uvicorn
+
+    from .server.app import create_app
+
+    host = args.host or os.environ.get("SPRITEN_HOST", cfg.server.host)
+    port = args.port or int(os.environ.get("SPRITEN_PORT", cfg.port))
+    uvicorn.run(create_app(cfg), host=host, port=port, log_level=args.log_level)
+    return 0
+
+
+def cmd_generate(args: argparse.Namespace) -> int:
+    import httpx
+
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as exc:
+        print(json.dumps({"code": "VALIDATION_FAILED", "message": str(exc)}))
+        return 1
+    base = cfg.base_url
+    body: dict[str, Any] = {
+        "prompt": args.prompt,
+        "projectId": args.project,
+        "variantCount": args.variants,
+    }
+    if args.resolution:
+        body["resolution"] = args.resolution
+    if args.request_id:
+        body["requestId"] = args.request_id
+    if args.no_base:
+        body["noBase"] = True
+    try:
+        with httpx.Client(base_url=base, timeout=60.0) as client:
+            resp = client.post("/v1/generations", json=body)
+            data = resp.json()
+            if resp.status_code >= 400 or "generationId" not in data:
+                print(json.dumps(data, indent=2))
+                return 1
+            gid = data["generationId"]
+            deadline = time.monotonic() + args.timeout
+            last_stage = None
+            while True:
+                poll = client.get(f"/v1/generations/{gid}").json()
+                status = poll.get("status")
+                if status != last_stage:
+                    print(f"[{status}] {poll.get('stage', '')}", file=sys.stderr, flush=True)
+                    last_stage = status
+                if status in ("succeeded", "failed", "cancelled"):
+                    print(json.dumps(poll, indent=2))
+                    return 0 if status == "succeeded" else 1
+                if time.monotonic() >= deadline:
+                    print(
+                        json.dumps(
+                            {
+                                "code": "TIMEOUT",
+                                "message": f"generation still {status} after {args.timeout}s",
+                                "generationId": gid,
+                                "hint": {"action": "poll", "details": {"tool": "get_generation"}},
+                            },
+                            indent=2,
+                        )
+                    )
+                    return 1
+                time.sleep(args.poll_interval)
+    except httpx.HTTPError as exc:
+        print(
+            json.dumps(
+                {
+                    "code": "DEPENDENCY_UNAVAILABLE",
+                    "message": f"spriten daemon is not reachable at {base} ({exc}); run `spriten serve`",
+                    "hint": {"action": "start_daemon"},
+                },
+                indent=2,
+            )
+        )
+        return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -144,6 +233,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--smoke", action="store_true", help="generate one smoke image")
     p_doc.add_argument("--json", action="store_true", help="emit JSON report")
 
+    p_srv = sub.add_parser("serve", help="run the daemon (FastAPI on 127.0.0.1:8787)")
+    p_srv.add_argument("--config", default=None, help="path to spriten.toml")
+    p_srv.add_argument("--port", type=int, default=None, help="override port")
+    p_srv.add_argument("--host", default=None, help="override host")
+    p_srv.add_argument("--log-level", default="info")
+
+    p_gen = sub.add_parser("generate", help="generate assets through the daemon")
+    gen_sub = p_gen.add_subparsers(dest="kind", required=True)
+    p_sprite = gen_sub.add_parser("sprite", help="generate one sprite (3 variants optional)")
+    p_sprite.add_argument("--config", default=None)
+    p_sprite.add_argument("--project", required=True, help="project id")
+    p_sprite.add_argument("prompt", help="subject prompt")
+    p_sprite.add_argument("--variants", type=int, default=1)
+    p_sprite.add_argument("--resolution", default=None)
+    p_sprite.add_argument("--request-id", default=None)
+    p_sprite.add_argument("--no-base", action="store_true")
+    p_sprite.add_argument("--timeout", type=float, default=600.0)
+    p_sprite.add_argument("--poll-interval", type=float, default=2.0)
+
     return parser
 
 
@@ -152,6 +260,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.cmd == "doctor":
         return cmd_doctor(args)
+    if args.cmd == "serve":
+        return cmd_serve(args)
+    if args.cmd == "generate":
+        if args.kind == "sprite":
+            return cmd_generate(args)
+        parser.error(f"unknown generate kind: {args.kind}")
     parser.error(f"unknown command: {args.cmd}")
     return 2
 

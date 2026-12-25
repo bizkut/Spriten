@@ -313,8 +313,14 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
 - Out of scope: AI Game Builder, Sprixen Live, game-dev skills marketplace,
   billing, 3D planet world builder.
 
-## Next action
+## Status
 
-Phase 0 done (see git history). Start Phase 1: DB/store → jobs → post-process
-(matte/anchor/pixelize/palette/contact sheet) → service → FastAPI → MCP stdio
-(`spriten-local` in omp) → skill file → MCP-only gate.
+- Phase 0 done: codex adapter + bench (6/6 + guided), doctor, `var/bench.md`.
+- Phase 1 done: daemon (FastAPI :8787, SQLite, job queue), sprite pipeline
+  (matte → anchor → pixelize → palette → contact sheet), REST `/v1` + `/files`,
+  MCP stdio `spriten-local` (14 tools incl. generic bridge), CLI `serve`/`generate`,
+  `skills/spriten-local/SKILL.md`, tests (24 passed), real MCP gate passed
+  (`tools/phase1_gate.py`). Daemon runs as service `spriten` (restart with
+  `o2ctl services restart spriten`).
+- Next: Phase 2 — style boards + style bible + 6 material swatches, pack slicing,
+  animations (pose-guide + `process_animation`), exports.

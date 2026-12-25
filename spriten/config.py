@@ -15,6 +15,12 @@ class ConfigError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class ServerConfig:
+    host: str = "127.0.0.1"
+    max_active_jobs: int = 5
+
+
+@dataclass(frozen=True)
 class CodexConfig:
     binary: str = "codex"
     model: str = "gpt-6.1-terra"
@@ -36,9 +42,16 @@ class Config:
     port: int = 8787
     data_dir: Path = DEFAULT_DATA_DIR
     models_dir: Path = DEFAULT_MODELS_DIR
+    server: ServerConfig = field(default_factory=ServerConfig)
     engines: EnginesConfig = field(default_factory=EnginesConfig)
     codex: CodexConfig = field(default_factory=CodexConfig)
     source: Path | None = None
+
+    @property
+    def base_url(self) -> str:
+        host = os.environ.get("SPRITEN_HOST", self.server.host)
+        port = int(os.environ.get("SPRITEN_PORT", self.port))
+        return f"http://{host}:{port}"
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -75,8 +88,14 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"invalid TOML in {p}: {exc}") from exc
 
+    srv_raw = raw.get("server", {}) or {}
+    sd = ServerConfig()
+    server = ServerConfig(
+        host=str(srv_raw.get("host", sd.host)),
+        max_active_jobs=int(srv_raw.get("max_active_jobs", sd.max_active_jobs)),
+    )
+
     eng_raw = raw.get("engines", {}) or {}
-    codex_raw = raw.get("codex", {}) or {}
     defaults = EnginesConfig()
     engines = EnginesConfig(
         image=tuple(eng_raw.get("image", defaults.image)),
@@ -84,6 +103,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         remote_engines=tuple(eng_raw.get("remote_engines", defaults.remote_engines)),
     )
     cd = CodexConfig()
+    codex_raw = raw.get("codex", {}) or {}
     codex = CodexConfig(
         binary=str(codex_raw.get("binary", cd.binary)),
         model=str(codex_raw.get("model", cd.model)),
@@ -93,9 +113,10 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         sandbox=str(codex_raw.get("sandbox", cd.sandbox)),
     )
     return Config(
-        port=int(raw.get("port", Config.port)),
+        port=int(os.environ.get("SPRITEN_PORT", raw.get("port", Config.port))),
         data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR),
         models_dir=_path(raw.get("models_dir"), DEFAULT_MODELS_DIR),
+        server=server,
         engines=engines,
         codex=codex,
         source=p.resolve(),

@@ -1,0 +1,56 @@
+"""Prompt compilation from subject + project style fields (Phase 1 template)."""
+
+from __future__ import annotations
+
+ART_STYLE_HINTS = {
+    "pixel_art": "pixel art game sprite, crisp hard-edged pixels, flat shading, limited color palette",
+    "cartoon": "cartoon game sprite, bold clean outlines, flat cel shading",
+    "anime": "anime-style game sprite, clean line art, cel shading",
+    "hand_drawn": "hand-drawn game sprite, ink outlines, textured shading",
+    "chibi": "chibi game sprite, large head, small body, bold outlines",
+}
+
+VIEW_ANGLE_HINTS = {
+    "side_scroll": "side view",
+    "top_down": "top-down view",
+    "isometric": "2:1 isometric view",
+    "front_facing": "front view",
+}
+
+
+def resolution_hint(resolution: str) -> str:
+    n = max(int(part) for part in resolution.split("x"))
+    if n <= 32:
+        return "extremely simple silhouette, minimal detail, no fine textures or text"
+    if n <= 64:
+        return "simple readable silhouette, minimal detail, no fine textures or text"
+    if n <= 128:
+        return "clear readable silhouette, moderate detail, no text"
+    return "clean detailed game art, no text"
+
+
+def compile_sprite_prompt(
+    subject: str,
+    *,
+    art_style: str,
+    view_angle: str,
+    resolution: str,
+    palette: list[str] | None = None,
+    no_base: bool = False,
+    skip_bg_removal: bool = False,
+) -> str:
+    parts = [
+        ART_STYLE_HINTS[art_style],
+        VIEW_ANGLE_HINTS[view_angle],
+        f"a single game sprite of {subject.strip()}",
+        resolution_hint(resolution),
+    ]
+    if skip_bg_removal:
+        parts.append("full scene composition with background, no border or frame, no text, no watermark")
+    else:
+        parts.append("centered on a plain solid white background, no text, no border, no watermark")
+    if no_base:
+        parts.append("NO base, NO pedestal, NO ground plane, NO ground shadow")
+    if palette:
+        parts.append(f"limited palette of {len(palette)} colors")
+    return ", ".join(parts) + "."
