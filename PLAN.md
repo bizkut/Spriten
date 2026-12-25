@@ -316,11 +316,16 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
 ## Status
 
 - Phase 0 done: codex adapter + bench (6/6 + guided), doctor, `var/bench.md`.
-- Phase 1 done: daemon (FastAPI :8787, SQLite, job queue), sprite pipeline
+- Phase 1 implemented: daemon (FastAPI :8787, SQLite, job queue), sprite pipeline
   (matte → anchor → pixelize → palette → contact sheet), REST `/v1` + `/files`,
   MCP stdio `spriten-local` (14 tools incl. generic bridge), CLI `serve`/`generate`,
-  `skills/spriten-local/SKILL.md`, tests (24 passed), real MCP gate passed
-  (`tools/phase1_gate.py`). Daemon runs as service `spriten` (restart with
-  `o2ctl services restart spriten`).
+  `skills/spriten-local/SKILL.md`, tests (24 passed).
+  Verified with a standalone MCP stdio client (`tools/phase1_gate.py` spawns
+  `spriten-mcp` + `ClientSession`): 3 chest variants end-to-end, 64x64, palette
+  subset, alpha {0,255}, bottom-center anchor, raw retained, idempotent requestId,
+  invalid enum, selection, usage, api bridge, restart-mid-job cleanly failed.
+  **Gate still pending**: fresh omp session agent-only run (restart omp so the
+  registered `spriten-local` tools load, then repeat the same flow).
+  Daemon runs as service `spriten` (restart with `o2ctl services restart spriten`).
 - Next: Phase 2 — style boards + style bible + 6 material swatches, pack slicing,
   animations (pose-guide + `process_animation`), exports.
