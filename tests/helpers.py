@@ -45,6 +45,13 @@ class StubEngine:
         if self.fail_with is not None:
             raise self.fail_with
         req.out_dir.mkdir(parents=True, exist_ok=True)
+        meta = dict(req.metadata or {})
+        if meta.get("styleBoard"):
+            return self._generate_board(req)
+        if meta.get("packItems"):
+            return self._generate_pack(req, meta)
+        if meta.get("frameIndex") is not None:
+            return self._generate_frame(req, meta)
         path = req.out_dir / req.filename
         img = Image.new("RGB", (320, 320), (254, 254, 254))
         d = ImageDraw.Draw(img)
@@ -67,6 +74,87 @@ class StubEngine:
             mode="RGB",
             engine_meta={"stub": True},
         )
+
+    def _return(self, path, size, tokens=123, mode="RGB") -> RawImage:
+        self.outputs.append(path)
+        return RawImage(
+            path=path,
+            engine=self.name,
+            model="stub-model",
+            width=size[0],
+            height=size[1],
+            duration_s=0.12,
+            session="stub-session",
+            tokens=tokens,
+            mode=mode,
+            engine_meta={"stub": True},
+        )
+
+    def _generate_board(self, req) -> RawImage:
+        path = req.out_dir / req.filename
+        w, h = 640, 360
+        img = Image.new("RGB", (w, h), (120, 180, 230))
+        d = ImageDraw.Draw(img)
+        d.rectangle([0, 250, w, h], fill=(70, 140, 80))
+        d.ellipse([480, 40, 560, 120], fill=(250, 220, 120))
+        d.rectangle([120, 150, 260, 280], fill=(160, 110, 70))
+        d.polygon([(110, 150), (190, 90), (270, 150)], fill=(180, 60, 60))
+        d.rectangle([360, 190, 460, 280], fill=(120, 130, 160))
+        d.ellipse([150, 220, 230, 300], fill=(200, 80, 80))
+        img.save(path, format="PNG")
+        return self._return(path, (w, h), tokens=77)
+
+    def _generate_pack(self, req, meta) -> RawImage:
+        path = req.out_dir / req.filename
+        n = int(meta["packItems"])
+        cols = int(meta.get("gridCols", 1))
+        rows = int(meta.get("gridRows", 1))
+        w = h = 600
+        img = Image.new("RGB", (w, h), (254, 254, 254))
+        d = ImageDraw.Draw(img)
+        cw, ch = w / cols, h / rows
+        for i in range(n):
+            r, c = divmod(i, cols)
+            cx = (c + 0.5) * cw
+            cy = (r + 0.5) * ch
+            rw = cw * 0.26
+            rh = ch * 0.26
+            pal = [(200, 80, 70), (80, 140, 200), (90, 170, 90), (220, 180, 90), (150, 90, 190), (90, 190, 190)]
+            color = pal[i % len(pal)]
+            d.rounded_rectangle([cx - rw, cy - rh, cx + rw, cy + rh], radius=8, fill=color, outline=(35, 30, 40), width=4)
+            d.rectangle([cx - rw * 0.4, cy - rh * 0.3, cx + rw * 0.4, cy + rh * 0.1], fill=(240, 220, 140))
+        img.save(path, format="PNG")
+        return self._return(path, (w, h), tokens=66)
+
+    def _generate_frame(self, req, meta) -> RawImage:
+        path = req.out_dir / req.filename
+        idx = int(meta.get("frameIndex", 1))
+        count = max(1, int(meta.get("frameCount", 1)))
+        import math as _math
+
+        phase = 2.0 * _math.pi * (idx - 1) / count
+        s = _math.sin(phase)
+        w, h = 360, 360
+        img = Image.new("RGB", (w, h), (254, 254, 254))
+        d = ImageDraw.Draw(img)
+        cx = int(w / 2 + 6 * s)
+        bob = int(5 * _math.cos(phase))
+        # body
+        d.ellipse([cx - 26, 80 + bob, cx + 26, 150 + bob], fill=(245, 175, 65), outline=(35, 30, 40), width=4)
+        d.rectangle([cx - 32, 150 + bob, cx + 32, 240 + bob], fill=(70, 120, 225), outline=(35, 30, 40), width=4)
+        # legs swing
+        leg_dx = int(38 * s)
+        for sign, dx in ((-1, -leg_dx), (1, leg_dx)):
+            x0 = cx + sign * 14
+            x1 = x0 + dx
+            d.line([(x0, 240 + bob), (x1, 310)], fill=(205, 85, 185), width=14)
+        # arms swing opposite
+        arm_dx = int(-30 * s)
+        for sign, dx in ((-1, -arm_dx), (1, arm_dx)):
+            x0 = cx + sign * 30
+            d.line([(x0, 170 + bob), (x0 + dx, 230 + bob)], fill=(60, 185, 125), width=12)
+        img.save(path, format="PNG")
+        return self._return(path, (w, h), tokens=55)
 
 
 def make_config(tmp_path: Path, *, max_active_jobs: int = 5) -> Config:

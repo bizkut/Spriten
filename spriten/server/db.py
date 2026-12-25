@@ -143,7 +143,71 @@ CREATE TABLE files (
 );
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1)]
+MIGRATION_2 = """
+ALTER TABLE styles ADD COLUMN request_id TEXT;
+
+CREATE TABLE style_preview_batches (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  request_id TEXT UNIQUE,
+  status TEXT NOT NULL,
+  description TEXT,
+  instruction TEXT,
+  count INTEGER NOT NULL,
+  parent_preview_id TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_style_batches_project ON style_preview_batches(project_id, created_at);
+
+CREATE TABLE style_previews (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL REFERENCES style_preview_batches(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  image_path TEXT,
+  summary TEXT,
+  palette_json TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_style_previews_batch ON style_previews(batch_id, idx);
+CREATE INDEX idx_style_previews_project ON style_previews(project_id, created_at);
+
+CREATE TABLE animations (
+  id TEXT PRIMARY KEY,
+  generation_id TEXT NOT NULL UNIQUE REFERENCES generations(id) ON DELETE CASCADE,
+  sprite_id TEXT NOT NULL REFERENCES sprites(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  archetype TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  weapon_hand TEXT,
+  weapon_type TEXT,
+  has_shield INTEGER NOT NULL DEFAULT 0,
+  quality TEXT NOT NULL DEFAULT 'standard',
+  idle_preset TEXT,
+  custom_description TEXT,
+  frame_count INTEGER NOT NULL,
+  fps INTEGER NOT NULL,
+  smooth_frames INTEGER,
+  resolution TEXT NOT NULL,
+  normalize_size INTEGER NOT NULL DEFAULT 1,
+  sheet_path TEXT,
+  atlas_path TEXT,
+  gif_path TEXT,
+  frames_json TEXT,
+  meta_json TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_animations_sprite ON animations(sprite_id, created_at);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1), (2, MIGRATION_2)]
 
 
 def utcnow() -> str:

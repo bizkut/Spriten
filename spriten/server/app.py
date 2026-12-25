@@ -140,6 +140,57 @@ def create_app(
     def get_sprite(request: Request, sprite_id: str) -> dict[str, Any]:
         return svc(request).get_sprite(sprite_id)
 
+    # -- style previews / project style (Phase 2) ----------------------
+    @app.post("/v1/projects/{project_id}/style/previews", status_code=202)
+    def preview_project_style(
+        request: Request, project_id: str, payload: Any = Body(...)
+    ) -> dict[str, Any]:
+        return svc(request).preview_project_style(project_id, payload)
+
+    @app.get("/v1/projects/{project_id}/style/previews")
+    def get_project_style_previews(
+        request: Request, project_id: str, batchId: str | None = None
+    ) -> dict[str, Any]:
+        return svc(request).get_project_style_previews(project_id, batchId)
+
+    @app.post("/v1/projects/{project_id}/style")
+    def set_project_style(
+        request: Request, project_id: str, payload: Any = Body(...)
+    ) -> dict[str, Any]:
+        return svc(request).set_project_style(project_id, payload)
+
+    @app.get("/v1/projects/{project_id}/style")
+    def get_project_style(request: Request, project_id: str) -> dict[str, Any]:
+        return svc(request).get_project_style(project_id)
+
+    # -- animations (Phase 2) -------------------------------------------
+    @app.post("/v1/sprites/{sprite_id}/animations", status_code=202)
+    def create_animation(
+        request: Request, sprite_id: str, payload: Any = Body(...)
+    ) -> dict[str, Any]:
+        return svc(request).generate_animation(sprite_id, payload)
+
+    @app.get("/v1/sprites/{sprite_id}/animations")
+    def list_sprite_animations(request: Request, sprite_id: str) -> dict[str, Any]:
+        return svc(request).list_sprite_animations(sprite_id)
+
+    @app.get("/v1/animations/{animation_id}")
+    def get_animation(request: Request, animation_id: str) -> dict[str, Any]:
+        return svc(request).get_animation(animation_id)
+
+    @app.post("/v1/animations/{animation_id}/process")
+    def process_animation(
+        request: Request, animation_id: str, payload: Any = Body(...)
+    ) -> dict[str, Any]:
+        return svc(request).process_animation(animation_id, payload)
+
+    # -- exports (Phase 2) ----------------------------------------------
+    @app.post("/v1/sprites/{sprite_id}/package")
+    def export_character_package(
+        request: Request, sprite_id: str, payload: Any = Body(...)
+    ) -> dict[str, Any]:
+        return svc(request).export_character_package(sprite_id, payload)
+
     @app.get("/files/{rel_path:path}")
     def files(request: Request, rel_path: str) -> FileResponse:
         store: Store = request.app.state.service.store

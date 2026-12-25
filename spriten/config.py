@@ -28,6 +28,12 @@ class CodexConfig:
     timeout_s: float = 300.0
     max_concurrency: int = 2
     sandbox: str = "workspace-write"
+    daybreak: bool = False
+
+
+@dataclass(frozen=True)
+class ClaudeConfig:
+    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,7 @@ class Config:
     server: ServerConfig = field(default_factory=ServerConfig)
     engines: EnginesConfig = field(default_factory=EnginesConfig)
     codex: CodexConfig = field(default_factory=CodexConfig)
+    claude: ClaudeConfig = field(default_factory=ClaudeConfig)
     source: Path | None = None
 
     @property
@@ -111,7 +118,10 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         timeout_s=float(codex_raw.get("timeout_s", cd.timeout_s)),
         max_concurrency=int(codex_raw.get("max_concurrency", cd.max_concurrency)),
         sandbox=str(codex_raw.get("sandbox", cd.sandbox)),
+        daybreak=bool(codex_raw.get("daybreak", cd.daybreak)),
     )
+    claude_raw = raw.get("claude", {}) or {}
+    claude = ClaudeConfig(model=str(claude_raw.get("model", ClaudeConfig.model)))
     return Config(
         port=int(os.environ.get("SPRITEN_PORT", raw.get("port", Config.port))),
         data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR),
@@ -119,5 +129,6 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         server=server,
         engines=engines,
         codex=codex,
+        claude=claude,
         source=p.resolve(),
     )

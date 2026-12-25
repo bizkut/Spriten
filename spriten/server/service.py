@@ -17,24 +17,30 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from PIL import Image
 
 from .. import __version__
 from ..config import Config
 from ..engines import get_image_engine
 from ..engines.base import EngineError, ImageEngine, ImageRequest, RawImage
+from ..pipeline import slicer
 from ..pipeline.contact_sheet import make_contact_sheet
-from ..pipeline.prompt_compiler import compile_sprite_prompt
-from ..pipeline.sprite import SpritePostOptions, postprocess_sprite
+from ..pipeline.matte import remove_background as matte_remove_background
+from ..pipeline.prompt_compiler import compile_pack_prompt, compile_sprite_prompt
+from ..pipeline.sprite import SpritePostOptions, postprocess_rgba, postprocess_sprite
 from . import validation as v
+from .animation_api import AnimationMixin
 from .db import Database, utcnow
 from .errors import APIError, api_error_from_engine
+from .export_api import ExportMixin
 from .jobs import JobQueue
 from .store import Store
+from .style_api import StyleMixin
 
 _SINCE_RE = re.compile(r"^(\d+)([smhd])$")
 
 
-class Service:
+class Service(StyleMixin, AnimationMixin, ExportMixin):
     def __init__(
         self,
         config: Config,
@@ -47,11 +53,15 @@ class Service:
         self.store = store
         self._engines: dict[str, ImageEngine] = dict(engines or {})
         self._engines_lock = threading.Lock()
+        self._claude_lock = threading.Lock()
+        self._claude_checked = False
+        self._claude_adapter = None
         self.queue = JobQueue(
-            db, self._process_generation, max_active_jobs=config.server.max_active_jobs
+            db, self._process_job, max_active_jobs=config.server.max_active_jobs
         )
 
     def start(self) -> None:
+        self._recover_style_previews()
         self.queue.start()
 
     def stop(self) -> None:
@@ -237,16 +247,26 @@ class Service:
             )
         prompt = v.get_str(p, "prompt", required=True, max_len=4000)
 
-        for phase2_key in ("packItems", "packType", "chainAnimation", "chainAnimations"):
-            value = p.get(phase2_key)
+        for chain_key in ("chainAnimation", "chainAnimations"):
+            value = p.get(chain_key)
             if value not in (None, False, "", []):
                 raise APIError(
                     "FEATURE_DISABLED",
-                    f"`{phase2_key}` is not available in Phase 1",
-                    hint={"action": "omit", "details": {"arrives": "Phase 2"}},
+                    f"`{chain_key}` is not supported; call generate_animation after get_generation",
+                    hint={"action": "generate_animation", "details": {"spriteId": "from get_generation"}},
                 )
 
         variant_count = v.get_int(p, "variantCount", default=1, minimum=1, maximum=3)
+        pack_items = None
+        if p.get("packItems") is not None:
+            pack_items = v.get_int(p, "packItems", minimum=1, maximum=8)
+        pack_type = None
+        if p.get("packType") is not None:
+            pack_type = v.get_str(p, "packType", max_len=40)
+        if pack_items is None and pack_type is not None:
+            raise v.invalid("packType", "requires packItems")
+        if pack_items is not None and variant_count != 1:
+            raise v.invalid("variantCount", "must be 1 when packItems is set")
         resolution = v.get_choice(p, "resolution", v.RESOLUTIONS, default=None) or project["resolution"]
         v.parse_resolution(resolution)
         pixel_perfect = v.get_choice(
@@ -291,6 +311,8 @@ class Service:
             "model": model,
             "engine": engine_name,
             "webhookUrl": webhook_url,
+            "packItems": pack_items,
+            "packType": pack_type,
         }
         gid = "gen_" + uuid.uuid4().hex[:12]
         now = utcnow()
@@ -337,7 +359,9 @@ class Service:
         self.queue.wake()
         return {"generationId": gid, "status": "queued", "spriteId": None}
 
-    def _record_model_run(self, gid: str, index: int, raw: RawImage, params: dict[str, Any]) -> None:
+    def _record_model_run(
+        self, gid: str | None, index: int, raw: RawImage, params: dict[str, Any]
+    ) -> None:
         self.db.execute(
             "INSERT INTO model_runs (generation_id, variant_index, engine, model, session, tokens, "
             "duration_ms, width, height, raw_path, params_json, created_at) "
@@ -358,7 +382,9 @@ class Service:
             ),
         )
 
-    def _record_usage(self, project_id: str, gid: str, raw: RawImage, index: int) -> None:
+    def _record_usage(
+        self, project_id: str, gid: str | None, raw: RawImage, index: int, *, role: str = "image"
+    ) -> None:
         metered = 1 if raw.engine in ("claude-api",) else 0
         self.db.execute(
             "INSERT INTO usage_events (ts, engine, model, role, project_id, generation_id, images, "
@@ -367,7 +393,7 @@ class Service:
                 utcnow(),
                 raw.engine,
                 raw.model,
-                "image",
+                role,
                 project_id,
                 gid,
                 1,
@@ -379,7 +405,252 @@ class Service:
             ),
         )
 
-    def _process_generation(self, gid: str) -> None:
+    def _style_prompt_block(self, project_id: str) -> str | None:
+        row = self.db.query_one(
+            "SELECT status, style_bible_json FROM styles WHERE project_id=?", (project_id,)
+        )
+        if not row or row["status"] != "completed" or not row["style_bible_json"]:
+            return None
+        try:
+            bible = json.loads(row["style_bible_json"])
+        except ValueError:
+            return None
+        block = bible.get("promptBlock")
+        return block if isinstance(block, str) and block else None
+
+    def _process_job(self, gid: str) -> None:
+        row = self.db.query_one("SELECT kind FROM generations WHERE id=?", (gid,))
+        if row is None:
+            return
+        if row["kind"] == "animation":
+            self._process_animation_job(gid)
+        else:
+            self._process_sprite_job(gid)
+
+    def _generate_pack_sprite(
+        self,
+        *,
+        gen: dict[str, Any],
+        project: dict[str, Any],
+        params: dict[str, Any],
+        engine: ImageEngine,
+        sprite_dir: Path,
+        raw_dir: Path,
+        target_w: int,
+        target_h: int,
+        palette: list[str] | None,
+        style_block: str | None,
+        gid: str,
+    ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+        pack_n = int(params["packItems"])
+        pack_type = params.get("packType") or "items"
+        rows, cols = slicer.grid_shape(pack_n)
+        guide_path = slicer.draw_pack_guide(rows, cols, sprite_dir / "guides" / "pack-guide.png")
+        compiled = compile_pack_prompt(
+            gen["prompt"],
+            pack_items=pack_n,
+            rows=rows,
+            cols=cols,
+            art_style=project["art_style"],
+            view_angle=project["view_angle"],
+            resolution=params["resolution"],
+            palette=palette,
+            style_block=style_block,
+        )
+        note = (
+            f"LAYOUT guide only: the image is divided into a {rows} by {cols} grid; place exactly one "
+            f"{pack_type} item centered in each of {pack_n} cells with clear space around it. "
+            "Do not draw the gray guide lines, labels or borders in the final image."
+        )
+        best: tuple[int, Any, Any, RawImage, int] | None = None
+        attempts = 2
+        for attempt in range(1, attempts + 1):
+            self.queue.set_progress(
+                gid, f"generating pack sheet (attempt {attempt}/{attempts})", 0.05
+            )
+            req = ImageRequest(
+                prompt=compiled,
+                out_dir=raw_dir,
+                filename=f"pack-attempt{attempt}-raw.png",
+                reference_images=[guide_path],
+                reference_notes=[note],
+                model=params.get("model"),
+                metadata={"packItems": pack_n, "gridCols": cols, "gridRows": rows, "attempt": attempt},
+            )
+            try:
+                raw = engine.generate(req)
+            except EngineError as exc:
+                raise api_error_from_engine(exc) from exc
+            self._record_model_run(gid, attempt, raw, params)
+            self._record_usage(project["id"], gid, raw, attempt)
+            with Image.open(raw.path) as src:
+                sheet_img = src.convert("RGBA")
+            matte = matte_remove_background(sheet_img)
+            sheet_rgba = matte.image
+            result = slicer.slice_pack(sheet_rgba, pack_n, rows, cols)
+            score = len(result.defects)
+            if best is None or score < best[0]:
+                best = (score, sheet_rgba, result, raw, attempt)
+            if score == 0:
+                break
+        if best is None:
+            raise APIError(
+                "INVALID_OUTPUT",
+                "pack sheet generation produced no result",
+                hint={"action": "retry"},
+                retryable=True,
+            )
+        best_score, sheet_rgba, slice_res, best_raw, best_attempt = best
+        pack_sheet_path = sprite_dir / "pack-sheet.png"
+        sheet_rgba.save(pack_sheet_path, format="PNG")
+        self.store.register_file(self.db, pack_sheet_path)
+        variants: list[dict[str, Any]] = []
+        item_meta: list[dict[str, Any]] = []
+        for item in slice_res.items:
+            self.queue.set_progress(
+                gid,
+                f"post-processing item {item.index}/{pack_n}",
+                0.45 + 0.45 * item.index / max(1, pack_n),
+            )
+            original_flags = list(item.flags)
+            result_img = None
+            raw_path: Path | None = None
+            eng_meta: dict[str, Any] = {}
+            if item.bbox is not None and item.mask is not None and not item.flags:
+                try:
+                    item_img = slicer.extract_item_image(sheet_rgba, item)
+                    result_img = postprocess_rgba(
+                        item_img,
+                        SpritePostOptions(
+                            target_width=target_w,
+                            target_height=target_h,
+                            palette=palette,
+                            no_base=bool(params.get("noBase")),
+                        ),
+                        matte_method="sliced",
+                    )
+                    raw_path = best_raw.path
+                    eng_meta = {
+                        "engine": best_raw.engine,
+                        "model": best_raw.model,
+                        "session": best_raw.session,
+                        "tokens": best_raw.tokens,
+                        "duration_s": best_raw.duration_s,
+                        "mode": best_raw.mode,
+                    }
+                except Exception:
+                    result_img = None
+            regen = result_img is None
+            if regen:
+                single_prompt = compile_sprite_prompt(
+                    f"one {pack_type} item: {gen['prompt']}",
+                    art_style=project["art_style"],
+                    view_angle=project["view_angle"],
+                    resolution=params["resolution"],
+                    palette=palette,
+                    style_block=style_block,
+                )
+                try:
+                    s_raw = engine.generate(
+                        ImageRequest(
+                            prompt=single_prompt,
+                            out_dir=raw_dir,
+                            filename=f"v{item.index}-single-raw.png",
+                            model=params.get("model"),
+                            metadata={"packItem": item.index},
+                        )
+                    )
+                except EngineError as exc:
+                    raise api_error_from_engine(exc) from exc
+                self._record_model_run(gid, item.index, s_raw, params)
+                self._record_usage(project["id"], gid, s_raw, item.index)
+                try:
+                    result_img = postprocess_sprite(
+                        s_raw.path,
+                        SpritePostOptions(
+                            target_width=target_w,
+                            target_height=target_h,
+                            palette=palette,
+                            no_base=bool(params.get("noBase")),
+                            skip_bg_removal=False,
+                        ),
+                    )
+                except Exception as exc:
+                    raise APIError(
+                        "INVALID_OUTPUT",
+                        f"post-processing regenerated pack item {item.index} failed: {exc}",
+                        hint={"action": "retry"},
+                        retryable=True,
+                    ) from exc
+                raw_path = s_raw.path
+                eng_meta = {
+                    "engine": s_raw.engine,
+                    "model": s_raw.model,
+                    "session": s_raw.session,
+                    "tokens": s_raw.tokens,
+                    "duration_s": s_raw.duration_s,
+                    "mode": s_raw.mode,
+                }
+            assert result_img is not None and raw_path is not None
+            out_path = sprite_dir / f"v{item.index}.png"
+            result_img.image.save(out_path, format="PNG")
+            self.store.register_file(self.db, out_path)
+            if not regen:
+                self.store.register_file(self.db, raw_path)
+            label = f"{pack_type} item {item.index}"
+            variants.append(
+                {
+                    "index": item.index,
+                    "path": out_path,
+                    "raw_path": raw_path,
+                    "width": target_w,
+                    "height": target_h,
+                    "anchor_x": result_img.anchor_x,
+                    "anchor_y": result_img.anchor_y,
+                    "bbox": list(result_img.bbox),
+                    "palette": result_img.palette,
+                    "matte_method": result_img.matte_method,
+                    "background_rgb": result_img.background_rgb,
+                    **eng_meta,
+                    "extra": {
+                        "pack": {
+                            "label": label,
+                            "gridRow": item.row + 1,
+                            "gridCol": item.col + 1,
+                            "flagsBeforeRegen": original_flags,
+                            "regenerated": regen,
+                        }
+                    },
+                }
+            )
+            item_meta.append(
+                {
+                    "index": item.index,
+                    "label": label,
+                    "row": item.row + 1,
+                    "col": item.col + 1,
+                    "flagsBeforeRegen": original_flags,
+                    "regenerated": regen,
+                    "finalFlags": [],
+                }
+            )
+        extra_meta = {
+            "pack": {
+                "items": pack_n,
+                "packType": pack_type,
+                "grid": {"rows": rows, "cols": cols},
+                "attempts": best_attempt,
+                "bestAttemptDefects": best_score,
+                "defectsBeforeRegen": slice_res.defects,
+                "slicerMethod": slice_res.method,
+                "sheetPath": self.store.rel(pack_sheet_path),
+                "itemMeta": item_meta,
+                "finalDefects": [],
+            }
+        }
+        return compiled, variants, extra_meta
+
+    def _process_sprite_job(self, gid: str) -> None:
         gen = self.db.query_one("SELECT * FROM generations WHERE id=?", (gid,))
         if gen is None:
             return
@@ -400,82 +671,100 @@ class Service:
             engine = self._engine(engine_name)
             target_w, target_h = v.parse_resolution(params["resolution"])
             palette = json.loads(project["palette_json"]) if project["palette_json"] else None
-            compiled = compile_sprite_prompt(
-                gen["prompt"],
-                art_style=project["art_style"],
-                view_angle=project["view_angle"],
-                resolution=params["resolution"],
-                palette=palette,
-                no_base=bool(params.get("noBase")),
-                skip_bg_removal=bool(params.get("skipBgRemoval")),
-            )
-            n = int(params["variantCount"])
+            style_block = self._style_prompt_block(project["id"])
             sprite_id = "spr_" + uuid.uuid4().hex[:12]
             sprite_dir = self.store.sprite_dir(project["id"], sprite_id)
             raw_dir = sprite_dir / "raw"
             raw_dir.mkdir(parents=True, exist_ok=True)
-
+            extra_meta: dict[str, Any] = {}
             variants: list[dict[str, Any]] = []
-            self.queue.set_progress(gid, f"generating 0/{n}", 0.02)
-            for i in range(1, n + 1):
-                self.queue.set_progress(gid, f"generating {i}/{n}", 0.02 + 0.8 * (i - 1) / n)
-                req = ImageRequest(
-                    prompt=compiled,
-                    out_dir=raw_dir,
-                    filename=f"v{i}-raw.png",
-                    model=params.get("model"),
-                )
-                try:
-                    raw = engine.generate(req)
-                except EngineError as exc:
-                    raise api_error_from_engine(exc) from exc
-                self._record_model_run(gid, i, raw, params)
-                self._record_usage(project["id"], gid, raw, i)
 
-                self.queue.set_progress(gid, f"post-processing {i}/{n}", 0.02 + 0.8 * i / n)
-                try:
-                    result = postprocess_sprite(
-                        raw.path,
-                        SpritePostOptions(
-                            target_width=target_w,
-                            target_height=target_h,
-                            palette=palette,
-                            no_base=bool(params.get("noBase")),
-                            skip_bg_removal=bool(params.get("skipBgRemoval")),
-                        ),
-                    )
-                except Exception as exc:
-                    raise APIError(
-                        "INVALID_OUTPUT",
-                        f"post-processing failed for variant {i}: {exc}",
-                        hint={"action": "retry", "details": {"variant": i}},
-                        retryable=True,
-                    ) from exc
-                out_path = sprite_dir / f"v{i}.png"
-                result.image.save(out_path, format="PNG")
-                self.store.register_file(self.db, out_path)
-                self.store.register_file(self.db, raw.path)
-                variants.append(
-                    {
-                        "index": i,
-                        "path": out_path,
-                        "raw_path": raw.path,
-                        "width": target_w,
-                        "height": target_h,
-                        "anchor_x": result.anchor_x,
-                        "anchor_y": result.anchor_y,
-                        "bbox": list(result.bbox),
-                        "palette": result.palette,
-                        "matte_method": result.matte_method,
-                        "background_rgb": result.background_rgb,
-                        "engine": raw.engine,
-                        "model": raw.model,
-                        "session": raw.session,
-                        "tokens": raw.tokens,
-                        "duration_s": raw.duration_s,
-                        "mode": raw.mode,
-                    }
+            if params.get("packItems"):
+                compiled, variants, extra_meta = self._generate_pack_sprite(
+                    gen=gen,
+                    project=project,
+                    params=params,
+                    engine=engine,
+                    sprite_dir=sprite_dir,
+                    raw_dir=raw_dir,
+                    target_w=target_w,
+                    target_h=target_h,
+                    palette=palette,
+                    style_block=style_block,
+                    gid=gid,
                 )
+            else:
+                compiled = compile_sprite_prompt(
+                    gen["prompt"],
+                    art_style=project["art_style"],
+                    view_angle=project["view_angle"],
+                    resolution=params["resolution"],
+                    palette=palette,
+                    no_base=bool(params.get("noBase")),
+                    skip_bg_removal=bool(params.get("skipBgRemoval")),
+                    style_block=style_block,
+                )
+                n = int(params["variantCount"])
+                self.queue.set_progress(gid, f"generating 0/{n}", 0.02)
+                for i in range(1, n + 1):
+                    self.queue.set_progress(gid, f"generating {i}/{n}", 0.02 + 0.8 * (i - 1) / n)
+                    req = ImageRequest(
+                        prompt=compiled,
+                        out_dir=raw_dir,
+                        filename=f"v{i}-raw.png",
+                        model=params.get("model"),
+                    )
+                    try:
+                        raw = engine.generate(req)
+                    except EngineError as exc:
+                        raise api_error_from_engine(exc) from exc
+                    self._record_model_run(gid, i, raw, params)
+                    self._record_usage(project["id"], gid, raw, i)
+
+                    self.queue.set_progress(gid, f"post-processing {i}/{n}", 0.02 + 0.8 * i / n)
+                    try:
+                        result = postprocess_sprite(
+                            raw.path,
+                            SpritePostOptions(
+                                target_width=target_w,
+                                target_height=target_h,
+                                palette=palette,
+                                no_base=bool(params.get("noBase")),
+                                skip_bg_removal=bool(params.get("skipBgRemoval")),
+                            ),
+                        )
+                    except Exception as exc:
+                        raise APIError(
+                            "INVALID_OUTPUT",
+                            f"post-processing failed for variant {i}: {exc}",
+                            hint={"action": "retry", "details": {"variant": i}},
+                            retryable=True,
+                        ) from exc
+                    out_path = sprite_dir / f"v{i}.png"
+                    result.image.save(out_path, format="PNG")
+                    self.store.register_file(self.db, out_path)
+                    self.store.register_file(self.db, raw.path)
+                    variants.append(
+                        {
+                            "index": i,
+                            "path": out_path,
+                            "raw_path": raw.path,
+                            "width": target_w,
+                            "height": target_h,
+                            "anchor_x": result.anchor_x,
+                            "anchor_y": result.anchor_y,
+                            "bbox": list(result.bbox),
+                            "palette": result.palette,
+                            "matte_method": result.matte_method,
+                            "background_rgb": result.background_rgb,
+                            "engine": raw.engine,
+                            "model": raw.model,
+                            "session": raw.session,
+                            "tokens": raw.tokens,
+                            "duration_s": raw.duration_s,
+                            "mode": raw.mode,
+                        }
+                    )
 
             now = utcnow()
             var_ids = ["var_" + uuid.uuid4().hex[:12] for _ in variants]
@@ -496,6 +785,7 @@ class Service:
                         "matteMethod": var["matte_method"],
                         "backgroundRgb": var["background_rgb"],
                         "selected": vid == selected_variant_id,
+                        **({"extra": var["extra"]} if var.get("extra") else {}),
                     }
                 )
             first = variants[0]
@@ -515,6 +805,7 @@ class Service:
                 "seed": params["seed"],
                 "noBase": bool(params.get("noBase")),
                 "skipBgRemoval": bool(params.get("skipBgRemoval")),
+                **extra_meta,
                 "selectedVariantId": selected_variant_id,
                 "variants": meta_variants,
                 "createdAt": now,

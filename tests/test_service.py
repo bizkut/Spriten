@@ -223,7 +223,15 @@ def test_invalid_generation_payloads(tmp_path):
     assert exc.value.code == "VALIDATION_FAILED"
 
     with pytest.raises(APIError) as exc:
-        svc.generate_sprite({"projectId": proj["id"], "prompt": "chest", "packItems": 4})
+        svc.generate_sprite({"projectId": proj["id"], "prompt": "chest", "packItems": 4, "variantCount": 2})
+    assert exc.value.code == "VALIDATION_FAILED"
+
+    with pytest.raises(APIError) as exc:
+        svc.generate_sprite({"projectId": proj["id"], "prompt": "chest", "packType": "icons"})
+    assert exc.value.code == "VALIDATION_FAILED"
+
+    with pytest.raises(APIError) as exc:
+        svc.generate_sprite({"projectId": proj["id"], "prompt": "chest", "chainAnimations": ["walk"]})
     assert exc.value.code == "FEATURE_DISABLED"
 
     with pytest.raises(APIError) as exc:

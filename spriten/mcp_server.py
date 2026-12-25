@@ -170,8 +170,10 @@ def generate_sprite(
     engine: str | None = None,
     requestId: str | None = None,
     webhookUrl: str | None = None,
+    packItems: int | None = None,
+    packType: str | None = None,
 ):
-    """Start a sprite generation job. Returns generationId; poll get_generation."""
+    """Start a sprite generation job or item pack (packItems 1-8, needs variantCount 1)."""
     body: dict[str, Any] = {
         "prompt": prompt,
         "projectId": projectId,
@@ -179,6 +181,10 @@ def generate_sprite(
         "noBase": noBase,
         "skipBgRemoval": skipBgRemoval,
     }
+    if packItems is not None:
+        body["packItems"] = packItems
+    if packType is not None:
+        body["packType"] = packType
     if resolution is not None:
         body["resolution"] = resolution
     if pixelPerfect is not None:
@@ -228,6 +234,166 @@ def select_sprite_variant(
     if index is not None:
         body["index"] = index
     return _request("POST", "/v1/generations/select", json_body=body)
+
+
+# --- style previews + style lock (Phase 2) -----------------------------
+def _with_board_images(res: dict[str, Any]) -> Any:
+    if not isinstance(res, dict):
+        return res
+    imgs = []
+    for board in res.get("boards", []):
+        if board.get("status") == "completed" and board.get("imagePath"):
+            p = board["imagePath"]
+            if Path(p).is_file():
+                try:
+                    imgs.append(Image(path=p))
+                except Exception:
+                    pass
+        if len(imgs) >= 4:
+            break
+    return imgs + [res] if imgs else res
+
+
+@mcp.tool()
+def preview_project_style(
+    projectId: str,
+    description: str | None = None,
+    count: int | None = None,
+    refineFromPreviewId: str | None = None,
+    instruction: str | None = None,
+    requestId: str | None = None,
+    referenceImageUrls: list[str] | None = None,
+    spriteIds: list[str] | None = None,
+):
+    """Start a style preview batch (1-4 16:9 boards). Refine with refineFromPreviewId+instruction."""
+    body: dict[str, Any] = {}
+    if description is not None:
+        body["description"] = description
+    if count is not None:
+        body["count"] = count
+    if refineFromPreviewId is not None:
+        body["refineFromPreviewId"] = refineFromPreviewId
+    if instruction is not None:
+        body["instruction"] = instruction
+    if requestId is not None:
+        body["requestId"] = requestId
+    if referenceImageUrls is not None:
+        body["referenceImageUrls"] = referenceImageUrls
+    if spriteIds is not None:
+        body["spriteIds"] = spriteIds
+    return _request("POST", f"/v1/projects/{projectId}/style/previews", json_body=body)
+
+
+@mcp.tool()
+def get_project_style_previews(projectId: str, batchId: str | None = None):
+    """Poll style preview boards. Completed boards are returned inline as images plus JSON."""
+    params = {"batchId": batchId} if batchId else None
+    res = _request("GET", f"/v1/projects/{projectId}/style/previews", params=params)
+    return _with_board_images(res)
+
+
+@mcp.tool()
+def set_project_style(
+    projectId: str,
+    previewId: str | None = None,
+    spriteId: str | None = None,
+    referenceImageUrl: str | None = None,
+    description: str | None = None,
+    requestId: str | None = None,
+):
+    """Lock the project style from exactly one of previewId, spriteId, referenceImageUrl, description."""
+    body: dict[str, Any] = {}
+    for key, value in (
+        ("previewId", previewId),
+        ("spriteId", spriteId),
+        ("referenceImageUrl", referenceImageUrl),
+        ("description", description),
+        ("requestId", requestId),
+    ):
+        if value is not None:
+            body[key] = value
+    return _request("POST", f"/v1/projects/{projectId}/style", json_body=body)
+
+
+@mcp.tool()
+def get_project_style(projectId: str):
+    """Get project style: status, palette, style bible, reference image and 6 material swatches."""
+    return _request("GET", f"/v1/projects/{projectId}/style")
+
+
+# --- animations + exports (Phase 2) ------------------------------------
+@mcp.tool()
+def generate_animation(
+    spriteId: str,
+    type: str,
+    archetype: str | None = None,
+    direction: str | None = None,
+    weaponHand: str | None = None,
+    weaponType: str | None = None,
+    hasShield: bool | None = None,
+    quality: str | None = None,
+    idlePreset: str | None = None,
+    customDescription: str | None = None,
+    frameCount: int | None = None,
+    fps: int | None = None,
+    smoothFrames: int | None = None,
+    resolution: str | None = None,
+    normalizeSize: bool | None = None,
+    requestId: str | None = None,
+):
+    """Start an animation job for a sprite. Poll get_animation."""
+    body: dict[str, Any] = {"type": type}
+    for key, value in (
+        ("archetype", archetype),
+        ("direction", direction),
+        ("weaponHand", weaponHand),
+        ("weaponType", weaponType),
+        ("hasShield", hasShield),
+        ("quality", quality),
+        ("idlePreset", idlePreset),
+        ("customDescription", customDescription),
+        ("frameCount", frameCount),
+        ("fps", fps),
+        ("smoothFrames", smoothFrames),
+        ("resolution", resolution),
+        ("normalizeSize", normalizeSize),
+        ("requestId", requestId),
+    ):
+        if value is not None:
+            body[key] = value
+    return _request("POST", f"/v1/sprites/{spriteId}/animations", json_body=body)
+
+
+@mcp.tool()
+def get_animation(animationId: str):
+    """Poll an animation. Returns sheet/atlas/gif/frames JSON plus an inline sheet PNG."""
+    res = _request("GET", f"/v1/animations/{animationId}")
+    return _with_image(res, "sheet")
+
+
+@mcp.tool()
+def process_animation(animationId: str, mode: str):
+    """Non-destructive post-process: mode stabilize|tight|aggressive."""
+    return _request("POST", f"/v1/animations/{animationId}/process", json_body={"mode": mode})
+
+
+@mcp.tool()
+def list_sprite_animations(spriteId: str):
+    """List all animations for a sprite (latest per type+direction flagged isLatest)."""
+    return _request("GET", f"/v1/sprites/{spriteId}/animations")
+
+
+@mcp.tool()
+def export_character_package(
+    spriteId: str,
+    engine: str = "godot",
+    animations: list[str] | None = None,
+):
+    """Build a ZIP character package (godot|phaser|unity|gamemaker|rpgmaker-mz)."""
+    body: dict[str, Any] = {"engine": engine}
+    if animations is not None:
+        body["animations"] = animations
+    return _request("POST", f"/v1/sprites/{spriteId}/package", json_body=body)
 
 
 # --- generic API bridge ------------------------------------------------

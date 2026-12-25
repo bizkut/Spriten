@@ -38,8 +38,12 @@ def compile_sprite_prompt(
     palette: list[str] | None = None,
     no_base: bool = False,
     skip_bg_removal: bool = False,
+    style_block: str | None = None,
 ) -> str:
-    parts = [
+    parts = []
+    if style_block:
+        parts.append(f"Style lock: {style_block}")
+    parts += [
         ART_STYLE_HINTS[art_style],
         VIEW_ANGLE_HINTS[view_angle],
         f"a single game sprite of {subject.strip()}",
@@ -51,6 +55,35 @@ def compile_sprite_prompt(
         parts.append("centered on a plain solid white background, no text, no border, no watermark")
     if no_base:
         parts.append("NO base, NO pedestal, NO ground plane, NO ground shadow")
+    if palette:
+        parts.append(f"limited palette of {len(palette)} colors")
+    return ", ".join(parts) + "."
+
+
+def compile_pack_prompt(
+    subject: str,
+    *,
+    pack_items: int,
+    rows: int,
+    cols: int,
+    art_style: str,
+    view_angle: str,
+    resolution: str,
+    palette: list[str] | None = None,
+    style_block: str | None = None,
+) -> str:
+    parts = []
+    if style_block:
+        parts.append(f"Style lock: {style_block}")
+    parts += [
+        ART_STYLE_HINTS[art_style],
+        VIEW_ANGLE_HINTS[view_angle],
+        f"a game item pack sheet of exactly {pack_items} distinct {subject.strip()} items",
+        f"arranged in a {rows} by {cols} grid, one item per cell, each item centered in its cell, "
+        "evenly spaced with clear space around each item, all items the same visual scale",
+        resolution_hint(resolution) + " for each item",
+        "plain solid white background, no text, no labels, no letters, no numbers, no grid lines, no borders or frames",
+    ]
     if palette:
         parts.append(f"limited palette of {len(palette)} colors")
     return ", ".join(parts) + "."

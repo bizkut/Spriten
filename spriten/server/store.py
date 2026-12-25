@@ -23,6 +23,15 @@ class Store:
     def sprite_dir(self, project_id: str, sprite_id: str) -> Path:
         return self.project_dir(project_id) / "sprites" / sprite_id
 
+    def style_dir(self, project_id: str) -> Path:
+        return self.project_dir(project_id) / "style"
+
+    def animation_dir(self, project_id: str, animation_id: str) -> Path:
+        return self.project_dir(project_id) / "animations" / animation_id
+
+    def exports_dir(self, project_id: str) -> Path:
+        return self.project_dir(project_id) / "exports"
+
     def rel(self, path: Path) -> str:
         return Path(path).resolve().relative_to(self.root).as_posix()
 

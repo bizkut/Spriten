@@ -332,5 +332,29 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
   (64x64, palette subset, alpha {0,255}, bottom-center anchor, raw retained;
   contact sheet refreshes `[selected]` on selection).
   Daemon runs as service `spriten` (restart with `o2ctl services restart spriten`).
-- Next: Phase 2 — style boards + style bible + 6 material swatches, pack slicing,
-  animations (pose-guide + `process_animation`), exports.
+- Phase 2 implemented + verified (see `var/phase2-gate.json`):
+  - Style: preview batches (16:9 1024×576, ≤2 in progress, UUID idempotency, refine,
+    ≤3 refs), `set_project_style` from exactly one of preview/sprite/reference/
+    description, deterministic style bible + 6 palette-locked 256² material swatches,
+    project palette persisted; optional Claude vision only when `allow_metered` +
+    verified key (default deterministic templates).
+  - Packs: `generate_sprite(packItems 1-8, packType)` → PIL guide grid → matte →
+    connected-component slicer with border/merged/empty flags → single-item
+    regeneration; 6-item real gate: `finalDefects=0`, grid 2×3, attempts=1, regen=0.
+  - Animations: procedural pose guides (5 archetypes), parallel frame generation
+    (2 workers), shared-scale normalization, palette lock, duplicate-frame retry,
+    loop metrics, sheet/atlas/GIF; `process_animation` stabilize/tight/aggressive
+    (deterministic, non-destructive); `list_sprite_animations` latest flags.
+  - Exports: `export_character_package` for godot/phaser/unity/gamemaker/rpgmaker-mz;
+    Godot `.tres` loaded in headless Godot 4.8 (SpriteFrames, default + walk_right,
+    6 frames); Phaser atlas+animations JSON verified.
+  - Tests: 33 passed, incl. stub-engine style/pack/animation/export flow, HTTP
+    routes, slicer flags, seamless swatch, and real Godot headless load.
+  - Real MCP gate (`tools/phase2_gate.py`, standalone MCP stdio client, 23 tools):
+    PASS (style board → style lock → 6-item pack → knight sprite → 6-frame
+    walk-right: anchorVariance {x:1,y:0}, diffs>0, loop ok → process → exports).
+  - Deviations: animation `quality: premium` (video path) and `chainAnimation(s)`
+    return `FEATURE_DISABLED` (use `generate_animation`); Codex adapter now passes
+    `-c daybreak=false` (`[codex] daybreak=false`) because the user's global Codex
+    config enables Daybreak, which is unavailable for `gpt-6.1-terra`.
+- Next: Phase 3 — tiles, maps, music, VFX.

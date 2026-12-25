@@ -11,6 +11,11 @@ image = ["codex-cli"]
 allow_metered = false
 remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
 
+[claude]
+# metered text/vision helper; requires allow_metered = true and a verified key.
+# model can be overridden with SPRITEN_CLAUDE_MODEL; leave empty to disable.
+model = ""
+
 [codex]
 binary = "codex"
 model = "gpt-6.1-terra"
@@ -18,3 +23,6 @@ structure_model = "gpt-6.1-sol"
 timeout_s = 300
 max_concurrency = 2
 sandbox = "workspace-write"
+# Codex global config may enable Daybreak (incompatible with gpt-6.1-terra).
+# false -> pass `-c daybreak=false` so image_generation works with the configured model.
+daybreak = false

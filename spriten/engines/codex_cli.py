@@ -57,9 +57,26 @@ def build_command(
     sandbox: str,
     prompt: str,
     reference_images: list[Path] | None = None,
+    *,
+    daybreak: bool = False,
 ) -> list[str]:
-    """Build the codex exec argv. The prompt precedes -i because -i consumes values."""
-    cmd = [binary, "exec", "-m", model, "-s", sandbox, "--skip-git-repo-check", prompt]
+    """Build the codex exec argv. The prompt precedes -i because -i consumes values.
+
+    `-c daybreak=false` overrides a global Codex config that enables Daybreak (which
+    is unavailable for gpt-6.1-terra and breaks image_generation).
+    """
+    cmd = [
+        binary,
+        "exec",
+        "-c",
+        f"daybreak={'true' if daybreak else 'false'}",
+        "-m",
+        model,
+        "-s",
+        sandbox,
+        "--skip-git-repo-check",
+        prompt,
+    ]
     for ref in reference_images or []:
         cmd.extend(["-i", str(Path(ref).resolve())])
     return cmd
@@ -290,7 +307,12 @@ class CodexCliEngine:
         model = req.model or self.cfg.model
         prompt = build_prompt(req.prompt, req.filename, req.reference_notes)
         cmd = build_command(
-            self.cfg.binary, model, self.cfg.sandbox, prompt, req.reference_images
+            self.cfg.binary,
+            model,
+            self.cfg.sandbox,
+            prompt,
+            req.reference_images,
+            daybreak=self.cfg.daybreak,
         )
 
         workdir = out_dir / f".codex-work-{uuid.uuid4().hex[:8]}"

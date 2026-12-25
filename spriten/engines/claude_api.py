@@ -1,0 +1,102 @@
+"""Optional Claude API text/vision helper (metered; gated by allow_metered)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..config import Config
+
+_JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
+
+
+class ClaudeApiEngine:
+    name = "claude-api"
+    endpoint = "https://api.anthropic.com/v1/messages"
+
+    def __init__(self, config: Config):
+        self.config = config
+
+    def _key(self) -> str | None:
+        return os.environ.get("ANTHROPIC_API_KEY")
+
+    def model(self) -> str:
+        return os.environ.get("SPRITEN_CLAUDE_MODEL") or self.config.claude.model
+
+    def available(self) -> bool:
+        return bool(self._key() and self.model())
+
+    def _messages(self, content: Any, *, max_tokens: int = 256, system: str | None = None) -> str:
+        key = self._key()
+        if not key:
+            raise RuntimeError("ANTHROPIC_API_KEY is not set")
+        payload: dict[str, Any] = {
+            "model": self.model(),
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": content}],
+        }
+        if system:
+            payload["system"] = system
+        headers = {
+            "x-api-key": key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        resp = httpx.post(self.endpoint, headers=headers, json=payload, timeout=60.0)
+        resp.raise_for_status()
+        data = resp.json()
+        parts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
+        return "".join(parts)
+
+    def probe(self) -> dict[str, Any]:
+        if not self.available():
+            return {"ok": False, "error": "key or model missing"}
+        try:
+            self._messages("ping", max_tokens=1)
+            return {"ok": True, "model": self.model()}
+        except Exception as exc:
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    @staticmethod
+    def _parse_json(text: str) -> dict[str, Any]:
+        text = text.strip()
+        if text.startswith("```"):
+            text = text.strip("`")
+        m = _JSON_BLOCK.search(text)
+        if not m:
+            return {}
+        try:
+            data = json.loads(m.group(0))
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _image_content(self, image_path: Path, prompt: str) -> list[dict[str, Any]]:
+        b64 = base64.b64encode(Path(image_path).read_bytes()).decode("ascii")
+        return [
+            {
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": b64},
+            },
+            {"type": "text", "text": prompt},
+        ]
+
+    def describe_board(self, image_path: Path, prompt: str) -> dict[str, Any]:
+        text = self._messages(self._image_content(image_path, prompt), max_tokens=300)
+        return self._parse_json(text)
+
+    def style_bible_hints(self, image_path: Path, base_bible: dict[str, Any]) -> dict[str, Any]:
+        prompt = (
+            "Analyze this game art style board. Return ONLY a JSON object with optional keys: "
+            "shading, dither, filter, texelDensity, proportions, promptBlock, negativeBlock, "
+            "outline {style, color, width}, light {dir, contrast}. Keep it short and consistent "
+            f"with this base style: {json.dumps({k: base_bible.get(k) for k in ('artStyle', 'outline', 'shading', 'light')})}"
+        )
+        text = self._messages(self._image_content(image_path, prompt), max_tokens=500)
+        return self._parse_json(text)
