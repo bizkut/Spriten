@@ -111,6 +111,11 @@ Verified 2026-12-25: `codex` 0.179.0, logged in with ChatGPT, feature
   asset spec + style bible, style-board analysis (palette, materials, light,
   outline, texel density), pack-cell content labels, map layout plans,
   contact-sheet QA review. Claude Code login/API is not an image generator.
+- Optional sibling adapter `claude-cli`: shells out to the installed Claude Code
+  CLI (`claude -p --output-format json`, subscription login in Keychain) for the
+  same text/vision roles. Not installed today; it is a remote engine (listed in
+  `remote_engines`) so it is denied for `localOnly` projects. Same gating as
+  `claude-api` (no image output ever).
 - No image output. Optional later vector path: Claude writes SVG/code rendered by a
   rasterizer — none installed today (`resvg`, `rsvg-convert`, `inkscape`,
   `cairosvg` all absent).
