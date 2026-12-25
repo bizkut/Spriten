@@ -324,8 +324,13 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
   `spriten-mcp` + `ClientSession`): 3 chest variants end-to-end, 64x64, palette
   subset, alpha {0,255}, bottom-center anchor, raw retained, idempotent requestId,
   invalid enum, selection, usage, api bridge, restart-mid-job cleanly failed.
-  **Gate still pending**: fresh omp session agent-only run (restart omp so the
-  registered `spriten-local` tools load, then repeat the same flow).
+  **Fresh omp session gate passed** once `spriten-local` MCP tools loaded in-session:
+  project `prj_799fea2e7773` → 3 chest variants (`spr_bffe6ed13dfe`) via
+  `mcp-spriten_local` tools only (`create_project`, `generate_sprite` with
+  `requestId` + replay, `get_generation` poll incl. inline contact sheet,
+  `list_sprites`, `select_sprite_variant` index 2, `get_usage`), assets verified
+  (64x64, palette subset, alpha {0,255}, bottom-center anchor, raw retained;
+  contact sheet refreshes `[selected]` on selection).
   Daemon runs as service `spriten` (restart with `o2ctl services restart spriten`).
 - Next: Phase 2 — style boards + style bible + 6 material swatches, pack slicing,
   animations (pose-guide + `process_animation`), exports.
