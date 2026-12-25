@@ -306,8 +306,10 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
 - Deliberate deviations kept: style-locked `generate_tile` (Sprixen ignores its
   lock), engine pinning, local-only routing, raw-output retention, mechanical
   palette/grid post-process, no credits.
-- Docs confirm Sprixen image models: Google Gemini for sprites; standard animation
-  Gemini sprite sheet, premium Veo image-to-video (skill doc). Others undisclosed.
+- Model attribution, with sources: sprixen.com homepage JSON-LD says "AI sprite
+  generation with Google Gemini"; `SKILL.md` says standard animation = Gemini sprite
+  sheet, premium = Veo image-to-video. `llms-full.txt` does not name sprite models;
+  no model versions or providers for 3D/music/matting are disclosed.
 - Out of scope: AI Game Builder, Sprixen Live, game-dev skills marketplace,
   billing, 3D planet world builder.
 
