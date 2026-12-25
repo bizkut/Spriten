@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_CONFIG_NAME = "spriten.toml"
+DEFAULT_DATA_DIR = Path("/Volumes/Thunder/AI/Spriten/var")
+DEFAULT_MODELS_DIR = Path("/Volumes/Thunder/AI/Spriten/models")
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class CodexConfig:
+    binary: str = "codex"
+    model: str = "gpt-6.1-terra"
+    structure_model: str = "gpt-6.1-sol"
+    timeout_s: float = 300.0
+    max_concurrency: int = 2
+    sandbox: str = "workspace-write"
+
+
+@dataclass(frozen=True)
+class EnginesConfig:
+    image: tuple[str, ...] = ("codex-cli",)
+    allow_metered: bool = False
+    remote_engines: tuple[str, ...] = ("codex-cli", "claude-api", "claude-cli", "fm")
+
+
+@dataclass(frozen=True)
+class Config:
+    port: int = 8787
+    data_dir: Path = DEFAULT_DATA_DIR
+    models_dir: Path = DEFAULT_MODELS_DIR
+    engines: EnginesConfig = field(default_factory=EnginesConfig)
+    codex: CodexConfig = field(default_factory=CodexConfig)
+    source: Path | None = None
+
+    def ensure_dirs(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+
+
+def find_config(explicit: str | os.PathLike[str] | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    env = os.environ.get("SPRITEN_CONFIG")
+    if env:
+        return Path(env).expanduser()
+    cwd = Path.cwd()
+    for base in (cwd, *cwd.parents):
+        cand = base / DEFAULT_CONFIG_NAME
+        if cand.exists():
+            return cand
+    return cwd / DEFAULT_CONFIG_NAME
+
+
+def _path(value: object, default: Path) -> Path:
+    if value is None:
+        return default
+    return Path(str(value)).expanduser()
+
+
+def load_config(path: str | os.PathLike[str] | None = None) -> Config:
+    p = find_config(path)
+    if not p.exists():
+        raise ConfigError(f"config not found: {p} (set SPRITEN_CONFIG or run from the repo root)")
+    try:
+        with p.open("rb") as fh:
+            raw = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"invalid TOML in {p}: {exc}") from exc
+
+    eng_raw = raw.get("engines", {}) or {}
+    codex_raw = raw.get("codex", {}) or {}
+    defaults = EnginesConfig()
+    engines = EnginesConfig(
+        image=tuple(eng_raw.get("image", defaults.image)),
+        allow_metered=bool(eng_raw.get("allow_metered", defaults.allow_metered)),
+        remote_engines=tuple(eng_raw.get("remote_engines", defaults.remote_engines)),
+    )
+    cd = CodexConfig()
+    codex = CodexConfig(
+        binary=str(codex_raw.get("binary", cd.binary)),
+        model=str(codex_raw.get("model", cd.model)),
+        structure_model=str(codex_raw.get("structure_model", cd.structure_model)),
+        timeout_s=float(codex_raw.get("timeout_s", cd.timeout_s)),
+        max_concurrency=int(codex_raw.get("max_concurrency", cd.max_concurrency)),
+        sandbox=str(codex_raw.get("sandbox", cd.sandbox)),
+    )
+    return Config(
+        port=int(raw.get("port", Config.port)),
+        data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR),
+        models_dir=_path(raw.get("models_dir"), DEFAULT_MODELS_DIR),
+        engines=engines,
+        codex=codex,
+        source=p.resolve(),
+    )

@@ -1,0 +1,16 @@
+port = 8787
+data_dir = "/Volumes/Thunder/AI/Spriten/var"
+models_dir = "/Volumes/Thunder/AI/Spriten/models"
+
+[engines]
+image = ["codex-cli"]
+allow_metered = false
+remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
+
+[codex]
+binary = "codex"
+model = "gpt-6.1-terra"
+structure_model = "gpt-6.1-sol"
+timeout_s = 300
+max_concurrency = 2
+sandbox = "workspace-write"
