@@ -237,6 +237,37 @@ def test_claude_calls_reach_usage_ledger_and_audit_log(tmp_path, monkeypatch):
         svc.stop()
 
 
+def test_billed_but_empty_claude_answer_is_counted_and_reported(tmp_path, monkeypatch):
+    import httpx
+
+    sent = []
+
+    def fake_post(url, **kw):
+        sent.append(kw["json"])
+        body = {"content": [{"type": "thinking", "thinking": ""}], "stop_reason": "max_tokens", "usage": {"input_tokens": 10, "output_tokens": 5}}
+        return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("spriten.engines.claude_api.httpx.post", fake_post)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
+    monkeypatch.delenv("SPRITEN_CLAUDE_MODEL", raising=False)
+    _cfg, _db, _store, svc = _svc(tmp_path, codex=StubEngine(), local=LocalStubEngine())
+    svc.config = replace(
+        svc.config,
+        engines=replace(svc.config.engines, allow_metered=True),
+        claude=ClaudeConfig(model="claude-test"),
+    )
+    try:
+        pid = _new_project(svc, engine="local-mlx")["id"]
+        assert svc.set_project_style(pid, {"description": "misty harbour"})["status"] == "completed"
+        assert all(body["thinking"] == {"type": "disabled"} for body in sent)
+        assert svc.get_usage()["byEngine"]["claude-api"]["tokens"] == 30  # the check and the request
+        errors = [e["detail"].get("error") for e in svc.get_audit_log(pid)["events"] if e["engine"] == "claude-api"]
+        assert errors == ["empty answer (stop reason: max_tokens)", None]
+    finally:
+        svc.stop()
+
+
 def test_malformed_claude_key_never_reaches_the_audit_log(tmp_path, monkeypatch):
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer

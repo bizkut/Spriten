@@ -52,6 +52,8 @@ class ClaudeApiEngine:
         payload: dict[str, Any] = {
             "model": self.model(),
             "max_tokens": max_tokens,
+            # On by default in newer models, where it can use up max_tokens.
+            "thinking": {"type": "disabled"},
             "messages": [{"role": "user", "content": content}],
         }
         headers = {
@@ -68,14 +70,16 @@ class ClaudeApiEngine:
             usage = data.get("usage") or {}
             call["tokens"] = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
             call["costUsd"] = usage.get("cost")
+            text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+            if not text and max_tokens > 1:
+                call["error"] = f"empty answer (stop reason: {data.get('stop_reason')})"
         except Exception as exc:
             call["error"] = _safe_error(exc)
             raise
         finally:
             call["durationMs"] = round((time.monotonic() - started) * 1000)
             on_call(call)
-        parts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
-        return "".join(parts)
+        return text
 
     def _auth_headers(self, key: str, content: Any) -> dict[str, str]:
         return {"x-api-key": key}
@@ -130,7 +134,7 @@ class ClaudeApiEngine:
             "outline {style, color, width}, light {dir, contrast}. Keep it short and consistent "
             f"with this base style: {json.dumps({k: base_bible.get(k) for k in ('artStyle', 'outline', 'shading', 'light')})}"
         )
-        text = self._messages(self._image_content(image_path, prompt), on_call, max_tokens=500)
+        text = self._messages(self._image_content(image_path, prompt), on_call, max_tokens=1000)
         return self._parse_json(text)
 
 

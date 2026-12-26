@@ -595,8 +595,8 @@ class Service(
         error: str | None = None,
         cost_usd: float | None = None,
     ) -> None:
-        """Write one engine call to the usage ledger (unless it failed) and the audit log."""
-        if error is None:
+        """Write one engine call to the audit log, and to the usage ledger if it was billed."""
+        if error is None or tokens:
             self.db.execute(
                 "INSERT INTO usage_events (ts, engine, model, role, project_id, generation_id, images, "
                 "tokens, duration_ms, metered, cost_estimate, meta_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
