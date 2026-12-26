@@ -98,7 +98,7 @@ image = ["local-mlx"]
 
 - **Work offline:** set `offline = true` under `[local]`, or start the server with `SPRITEN_OFFLINE=1`.
 - **Keep one project private:** create it with `localOnly: true`. Remote engines are then refused for that project.
-- **Claude (optional):** set `allow_metered = true` under `[engines]` and Claude describes style boards and refines the style rules. By default it uses your paid `ANTHROPIC_API_KEY`; set `provider = "cli"` under `[claude]` to use an installed, signed-in [Claude Code](https://code.claude.com/docs) instead. Claude never draws images, and is never used for `localOnly` projects.
+- **Claude (optional):** set `allow_metered = true` under `[engines]` and Claude describes style boards and refines the style rules. By default it uses your paid `ANTHROPIC_API_KEY`; set `provider = "cli"` under `[claude]` to use an installed [Claude Code](https://code.claude.com/docs) that is signed in with a Claude subscription instead. Claude never draws images, and is never used for `localOnly` projects.
 
 `get_usage` shows what each engine was used for, and `get_audit_log` lists every engine call and whether it left your computer.
 

@@ -45,8 +45,8 @@ offline = false
 [claude]
 # Text/vision helper, never draws images. Used only when allow_metered = true.
 # provider = "api": paid per use, needs ANTHROPIC_API_KEY.
-# provider = "cli": uses the installed Claude Code and its sign-in; counts towards
-# that plan's limits.
+# provider = "cli": uses the installed Claude Code, signed in with a Claude
+# subscription; counts towards that plan's limits. Console sign-ins are refused.
 provider = "api"
 # model can be overridden with SPRITEN_CLAUDE_MODEL; leave empty to disable.
 model = "claude-haiku-5-5"

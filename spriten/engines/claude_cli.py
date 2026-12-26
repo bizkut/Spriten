@@ -37,7 +37,10 @@ class ClaudeCliEngine(ClaudeApiEngine):
         return bool(self.model() and shutil.which(self.config.claude.binary))
 
     def probe(self, on_call: OnCall) -> dict[str, Any]:
-        """Ask the CLI whether it is signed in; sends nothing to the model."""
+        """Check for a Claude subscription sign-in; sends nothing to the model.
+
+        Console accounts and cloud providers are billed per use, so they are refused.
+        """
         try:
             run = subprocess.run(
                 [self.config.claude.binary, "auth", "status"],
@@ -47,10 +50,16 @@ class ClaudeCliEngine(ClaudeApiEngine):
                 timeout=20,
                 env=_env(),
             )
-            signed_in = json.loads(run.stdout).get("loggedIn") is True
+            status = json.loads(run.stdout)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             return {"ok": False, "error": type(exc).__name__}
-        return {"ok": True, "model": self.model()} if signed_in else {"ok": False, "error": "not signed in"}
+        if (
+            status.get("loggedIn") is True
+            and status.get("authMethod") == "claude.ai"
+            and status.get("apiProvider") == "firstParty"
+        ):
+            return {"ok": True, "model": self.model()}
+        return {"ok": False, "error": "not signed in with a Claude subscription"}
 
     def _messages(self, content: Any, on_call: OnCall, *, max_tokens: int = 256) -> str:
         # The CLI has no output limit option, so max_tokens does not apply.

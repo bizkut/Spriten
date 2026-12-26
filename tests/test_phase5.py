@@ -60,7 +60,8 @@ def test_claude_cli_uses_the_sign_in_and_reports_errors(tmp_path, monkeypatch):
 import json, os, sys
 assert not any(k.startswith("ANTHROPIC_") for k in os.environ)
 if sys.argv[1:] == ["auth", "status"]:
-    print(json.dumps({{"loggedIn": True}})); sys.exit()
+    print(open({str(tmp_path / "status.json")!r}).read()); sys.exit()
+open({str(tmp_path / "sent")!r}, "a").write("x")
 image, text = json.loads(sys.stdin.readline())["message"]["content"]
 assert image["type"] == "image" and sys.argv[sys.argv.index("--tools") + 1] == ""
 print(json.dumps({{"type": "system"}}))
@@ -77,6 +78,18 @@ print(json.dumps({{"type": "result", "is_error": False, "result": '{{"summary": 
     Image.new("RGB", (8, 8)).save(board)
     cfg = replace(make_config(tmp_path), claude=ClaudeConfig(model="m", provider="cli", binary=str(fake)))
     engine, calls = ClaudeCliEngine(cfg), []
+    plan = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}
+    cfg = replace(cfg, engines=replace(cfg.engines, allow_metered=True))
+    for change in ({"loggedIn": False}, {"authMethod": "console"}, {"apiProvider": "bedrock"}):
+        (tmp_path / "status.json").write_text(json.dumps({**plan, **change}))
+        assert engine.probe(calls.append)["ok"] is False, change
+        # The service then uses the built-in style text and sends nothing.
+        with TestClient(create_app(cfg, engines={"codex-cli": StubEngine()})) as client:
+            pid = _project(client)
+            style = client.post(f"/v1/projects/{pid}/style", json={"description": "misty harbour"})
+            assert style.json()["status"] == "completed", style.text
+    assert not (tmp_path / "sent").exists()
+    (tmp_path / "status.json").write_text(json.dumps(plan))
     assert engine.available() and engine.probe(calls.append)["ok"] is True and calls == []
     assert engine.describe_board(board, "Describe", calls.append) == {"summary": "misty"}
     with pytest.raises(ClaudeCliError):
