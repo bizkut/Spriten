@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -13,10 +14,11 @@ from typing import Any, Callable
 import httpx
 
 from ..config import Config
+from .opencode import OPENCODE_BASE, opencode_headers
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 
-# Called once per request sent: {model, tokens, durationMs, error}.
+# Called once per request sent: {model, tokens, costUsd, durationMs, error}.
 OnCall = Callable[[dict[str, Any]], None]
 
 
@@ -34,8 +36,8 @@ class ClaudeApiEngine:
     def __init__(self, config: Config):
         self.config = config
 
-    def _key(self) -> str | None:
-        return os.environ.get("ANTHROPIC_API_KEY")
+    def _key(self) -> str:
+        return self.config.api_key("anthropic")
 
     def model(self) -> str:
         return os.environ.get("SPRITEN_CLAUDE_MODEL") or self.config.claude.model
@@ -46,14 +48,14 @@ class ClaudeApiEngine:
     def _messages(self, content: Any, on_call: OnCall, *, max_tokens: int = 256) -> str:
         key = self._key()
         if not key:
-            raise RuntimeError("ANTHROPIC_API_KEY is not set")
+            raise RuntimeError("API key is not set")
         payload: dict[str, Any] = {
             "model": self.model(),
             "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": content}],
         }
         headers = {
-            "x-api-key": key,
+            **self._auth_headers(key, content),
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
@@ -65,6 +67,7 @@ class ClaudeApiEngine:
             data = resp.json()
             usage = data.get("usage") or {}
             call["tokens"] = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+            call["costUsd"] = usage.get("cost")
         except Exception as exc:
             call["error"] = _safe_error(exc)
             raise
@@ -73,6 +76,9 @@ class ClaudeApiEngine:
             on_call(call)
         parts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
         return "".join(parts)
+
+    def _auth_headers(self, key: str, content: Any) -> dict[str, str]:
+        return {"x-api-key": key}
 
     def probe(self, on_call: OnCall) -> dict[str, Any]:
         if not self.available():
@@ -126,3 +132,25 @@ class ClaudeApiEngine:
         )
         text = self._messages(self._image_content(image_path, prompt), on_call, max_tokens=500)
         return self._parse_json(text)
+
+
+class ClaudeOpenCodeEngine(ClaudeApiEngine):
+    """The same requests through OpenCode, billed to its balance or the Go plan."""
+
+    name = "opencode-api"
+
+    def __init__(self, config: Config):
+        super().__init__(config)
+        plan = "/go" if config.opencode.plan == "go" else ""
+        self.endpoint = f"{OPENCODE_BASE}{plan}/anthropic/v1/messages"
+
+    def _key(self) -> str:
+        return self.config.api_key("opencode")
+
+    def _auth_headers(self, key: str, content: Any) -> dict[str, str]:
+        # Everything asked about one board is one conversation.
+        board = content if isinstance(content, str) else content[0]["source"]["data"]
+        return {
+            "authorization": f"Bearer {key}",
+            **opencode_headers(hashlib.sha256(board.encode("ascii")).hexdigest()),
+        }

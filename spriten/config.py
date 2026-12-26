@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,8 +12,35 @@ DEFAULT_DATA_DIR = Path("var")
 DEFAULT_MODELS_DIR = Path("models")
 
 
+# Engines that leave this computer, and those billed per use.
+REMOTE_ENGINES = ("codex-cli", "claude-api", "claude-cli", "fm", "openai-api", "opencode-api")
+METERED_ENGINES = ("claude-api", "openai-api", "opencode-api")
+
+
 class ConfigError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class KeysConfig:
+    """API keys; left out of `repr` so they cannot end up in a log."""
+
+    anthropic: str = field(default="", repr=False)
+    openai: str = field(default="", repr=False)
+    opencode: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
+class OpenAIConfig:
+    image_model: str = "gpt-image-2.6-flare"
+    quality: str = "medium"
+
+
+@dataclass(frozen=True)
+class OpenCodeConfig:
+    image_model: str = "seedream-5.5"
+    quality: str = "medium"
+    plan: str = "balance"  # balance | go; images always bill the balance
 
 
 @dataclass(frozen=True)
@@ -35,7 +63,7 @@ class CodexConfig:
 @dataclass(frozen=True)
 class ClaudeConfig:
     model: str = ""
-    provider: str = "api"  # api (ANTHROPIC_API_KEY) | cli (Claude Code sign-in)
+    provider: str = "api"  # api (Anthropic key) | opencode (OpenCode key) | cli (Claude Code sign-in)
     binary: str = "claude"
 
 
@@ -44,7 +72,7 @@ class EnginesConfig:
     image: tuple[str, ...] = ("codex-cli",)
     fallback: tuple[str, ...] = ("codex-cli", "local-mlx")
     allow_metered: bool = False
-    remote_engines: tuple[str, ...] = ("codex-cli", "claude-api", "claude-cli", "fm")
+    remote_engines: tuple[str, ...] = REMOTE_ENGINES
 
 
 @dataclass(frozen=True)
@@ -81,7 +109,14 @@ class Config:
     codex: CodexConfig = field(default_factory=CodexConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
     local: LocalConfig = field(default_factory=LocalConfig)
+    keys: KeysConfig = field(default_factory=KeysConfig)
+    openai: OpenAIConfig = field(default_factory=OpenAIConfig)
+    opencode: OpenCodeConfig = field(default_factory=OpenCodeConfig)
     source: Path | None = None
+
+    def api_key(self, provider: str) -> str:
+        """The key from [keys], else from ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENCODE_API_KEY."""
+        return getattr(self.keys, provider) or os.environ.get(f"{provider.upper()}_API_KEY", "")
 
     @property
     def base_url(self) -> str:
@@ -129,6 +164,19 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _parse_keys(raw: dict[str, Any], source: Path) -> KeysConfig:
+    """Messages name the entry, never its value."""
+    keys: dict[str, str] = {}
+    for name, value in raw.items():
+        if name not in KeysConfig.__dataclass_fields__:
+            raise ConfigError(f"unknown entry [keys] {name} in {source} (use anthropic, openai or opencode)")
+        text = value.strip() if isinstance(value, str) else None
+        if text is None or not re.fullmatch(r"[!-~]*", text):
+            raise ConfigError(f"[keys] {name} in {source} is not a valid API key")
+        keys[name] = text
+    return KeysConfig(**keys)
+
+
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     p = find_config(path)
     if not p.exists():
@@ -136,8 +184,11 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     raw = _read_toml(p)
     # Personal settings next to the shared file, e.g. spriten.local.toml.
     personal = p.with_name(f"{p.stem}.local{p.suffix}")
+    if raw.get("keys"):
+        raise ConfigError(f"API keys do not belong in {p}, which is shared; move [keys] to {personal.name}")
     if personal.is_file():
         raw = _merge(raw, _read_toml(personal))
+    keys = _parse_keys(raw.get("keys") or {}, personal)
 
     srv_raw = raw.get("server", {}) or {}
     sd = ServerConfig()
@@ -152,7 +203,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         image=tuple(eng_raw.get("image", defaults.image)),
         fallback=tuple(eng_raw.get("fallback", defaults.fallback)),
         allow_metered=bool(eng_raw.get("allow_metered", defaults.allow_metered)),
-        remote_engines=tuple(eng_raw.get("remote_engines", defaults.remote_engines)),
+        # The built-in ones stay remote whatever the file says.
+        remote_engines=tuple(dict.fromkeys((*REMOTE_ENGINES, *eng_raw.get("remote_engines", ())))),
     )
     cd = CodexConfig()
     codex_raw = raw.get("codex", {}) or {}
@@ -171,8 +223,20 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         provider=str(claude_raw.get("provider", ClaudeConfig.provider)),
         binary=str(claude_raw.get("binary", ClaudeConfig.binary)),
     )
-    if claude.provider not in ("api", "cli"):
-        raise ConfigError(f'[claude] provider must be "api" or "cli", got "{claude.provider}"')
+    if claude.provider not in ("api", "opencode", "cli"):
+        raise ConfigError(f'[claude] provider must be "api", "opencode" or "cli", got "{claude.provider}"')
+    oa_raw, oc_raw = raw.get("openai", {}) or {}, raw.get("opencode", {}) or {}
+    openai = OpenAIConfig(
+        image_model=str(oa_raw.get("image_model", OpenAIConfig.image_model)),
+        quality=str(oa_raw.get("quality", OpenAIConfig.quality)),
+    )
+    opencode = OpenCodeConfig(
+        image_model=str(oc_raw.get("image_model", OpenCodeConfig.image_model)),
+        quality=str(oc_raw.get("quality", OpenCodeConfig.quality)),
+        plan=str(oc_raw.get("plan", OpenCodeConfig.plan)),
+    )
+    if opencode.plan not in ("balance", "go"):
+        raise ConfigError(f'[opencode] plan must be "balance" or "go", got "{opencode.plan}"')
     loc_raw = raw.get("local", {}) or {}
     ld = LocalConfig()
     local = LocalConfig(
@@ -205,6 +269,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         engines=engines,
         codex=codex,
         claude=claude,
+        keys=keys,
+        openai=openai,
+        opencode=opencode,
         local=local,
         source=p.resolve(),
     )

@@ -301,6 +301,12 @@ selectable) + pixel-art LoRA; no credits, no network once cached.
 - Local text/vision (Qwen3/VLM) is not enabled (skipped per user directive
   "skip local LLM"); prompt compilation stays deterministic templates.
 
+### Paid image engines
+
+`openai-api` and `opencode-api` bill the user per image. Use them only when the user
+asks: `create_project(..., engine="opencode-api")`. `list_engines` marks them
+`metered: true`. Ask before making several images with one.
+
 ## Errors (branch on `code`)
 
 - `VALIDATION_FAILED` / `INVALID_ARGUMENT`: read `hint.details` (`field`, `reason`);

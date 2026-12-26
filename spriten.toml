@@ -13,9 +13,11 @@ max_active_jobs = 5
 image = ["codex-cli", "local-mlx"]
 # Router fallback order (filtered by configured engines + localOnly/offline hard filter).
 fallback = ["codex-cli", "local-mlx"]
-# true lets Claude describe style boards; see [claude].
+# Paid image engines "openai-api" and "opencode-api" can be added to `image`. They run
+# only for projects that choose them, or by default when listed first.
+# true allows everything that costs money or plan usage: those engines, and Claude
+# describing style boards (see [claude]).
 allow_metered = false
-remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
 
 [local]
 # Local MLX Z-Image Turbo engine (mflux) + pixel-art LoRA. Models live under models_dir/hf.
@@ -44,12 +46,32 @@ offline = false
 
 [claude]
 # Text/vision helper, never draws images. Used only when allow_metered = true.
-# provider = "api": paid per use, needs ANTHROPIC_API_KEY.
+# provider = "api": paid per use, needs an Anthropic key.
+# provider = "opencode": needs an OpenCode key; see plan under [opencode].
 # provider = "cli": uses the installed Claude Code, signed in with a Claude
 # subscription; counts towards that plan's limits. Console sign-ins are refused.
 provider = "api"
 # model can be overridden with SPRITEN_CLAUDE_MODEL; leave empty to disable.
 model = "claude-haiku-5-5"
+
+# API keys go in spriten.local.toml, never in this file:
+#   [keys]
+#   anthropic = "..."
+#   openai = "..."
+#   opencode = "..."
+# Without them, ANTHROPIC_API_KEY, OPENAI_API_KEY and OPENCODE_API_KEY are used.
+
+[openai]
+image_model = "gpt-image-2.6-flare"
+quality = "medium"
+
+[opencode]
+# seedream-* or gpt-image-*. Check prices first: they differ a lot per image.
+image_model = "seedream-5.5"
+quality = "medium"  # gpt-image-* only
+# "balance" or "go", for text requests. Images always bill the balance. OpenCode
+# intends Go for coding agents.
+plan = "balance"
 
 [codex]
 binary = "codex"

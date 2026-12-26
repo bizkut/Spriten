@@ -22,7 +22,7 @@ import httpx
 from PIL import Image
 
 from .. import __version__
-from ..config import Config
+from ..config import METERED_ENGINES, Config
 from ..engines import get_image_engine
 from ..engines.base import EngineError, ImageEngine, ImageRequest, RawImage
 from ..pipeline import slicer
@@ -128,6 +128,9 @@ class Service(
             chain.append(requested)
         if project is not None and project.get("engine_id"):
             chain.append(project["engine_id"])
+        if not chain:  # a new project gets the first configured engine
+            chain.extend(self.config.engines.image[:1])
+        chosen = set(chain)
         chain.extend(self.config.engines.fallback)
         chain.extend(self.config.engines.image)
         seen: set[str] = set()
@@ -142,6 +145,9 @@ class Service(
             if name not in self.config.engines.image:
                 continue
             if name == "local-mlx" and not self.config.local.enabled:
+                continue
+            # Paid engines run only when chosen, never as an unannounced fallback.
+            if name in METERED_ENGINES and not (self.config.engines.allow_metered and name in chosen):
                 continue
             if name in self.config.engines.remote_engines and (
                 (project is not None and project.get("local_only")) or offline
@@ -268,9 +274,10 @@ class Service(
         seed = v.get_int(p, "seed", default=secrets.randbelow(2**31), minimum=0, maximum=2**31 - 1)
         local_only = v.get_bool(p, "localOnly", default=False)
 
+        wanted = p.get("engine")
         allowed = [
             n
-            for n in self._engine_candidates(None, None)
+            for n in self._engine_candidates(None, wanted if isinstance(wanted, str) else None)
             if not (local_only and n in self.config.engines.remote_engines)
         ]
         if local_only:
@@ -295,6 +302,12 @@ class Service(
                 raise v.invalid(
                     "engine",
                     f"unknown engine {requested_engine!r} (configured: {', '.join(self.config.engines.image)})",
+                )
+            if requested_engine not in allowed and requested_engine in METERED_ENGINES and not self.config.engines.allow_metered:
+                raise APIError(
+                    "ENGINE_UNAVAILABLE",
+                    f"engine `{requested_engine}` is paid; set allow_metered = true under [engines] to use it",
+                    hint={"action": "configure"},
                 )
             if requested_engine not in allowed:
                 raise APIError(
@@ -563,6 +576,7 @@ class Service(
             duration_ms=int(round(raw.duration_s * 1000)),
             index=index,
             network_used=bool((raw.engine_meta or {}).get("networkUsed", False)),
+            cost_usd=(raw.engine_meta or {}).get("costUsd"),
         )
 
     def _record_engine_call(
@@ -579,6 +593,7 @@ class Service(
         index: int = 0,
         network_used: bool = False,
         error: str | None = None,
+        cost_usd: float | None = None,
     ) -> None:
         """Write one engine call to the usage ledger (unless it failed) and the audit log."""
         if error is None:
@@ -595,8 +610,8 @@ class Service(
                     images,
                     tokens,
                     duration_ms,
-                    1 if engine == "claude-api" else 0,
-                    None,
+                    1 if engine in METERED_ENGINES else 0,
+                    cost_usd,
                     json.dumps({"variantIndex": index}),
                 ),
             )
@@ -1414,12 +1429,17 @@ class Service(
                 model_name = self.config.codex.model
             elif name == "local-mlx":
                 model_name = f"z-image-turbo-{self.config.local.model}"
+            elif name == "openai-api":
+                model_name = self.config.openai.image_model
+            elif name == "opencode-api":
+                model_name = self.config.opencode.image_model
             else:
                 model_name = None
             info: dict[str, Any] = {
                 "name": name,
                 "role": "image",
                 "remote": name in self.config.engines.remote_engines,
+                "metered": name in METERED_ENGINES,
                 "model": model_name,
                 "capabilities": None,
                 "health": None,
@@ -1475,7 +1495,7 @@ class Service(
         rows = self.db.query(
             f"SELECT engine, COUNT(*) AS runs, COALESCE(SUM(images),0) AS images, "
             f"COALESCE(SUM(tokens),0) AS tokens, COALESCE(SUM(duration_ms),0) AS duration_ms, "
-            f"COALESCE(SUM(metered),0) AS metered_runs FROM usage_events {where} "
+            f"COALESCE(SUM(metered),0) AS metered_runs, SUM(cost_estimate) AS cost FROM usage_events {where} "
             f"GROUP BY engine ORDER BY engine",
             params,
         )
@@ -1488,6 +1508,8 @@ class Service(
                 "tokens": int(r["tokens"]),
                 "durationMs": int(r["duration_ms"]),
                 "meteredRuns": int(r["metered_runs"]),
+                # Only OpenCode reports what a request cost.
+                "reportedCostUsd": round(r["cost"], 6) if r["cost"] is not None else None,
             }
             by_engine[r["engine"]] = entry
             totals["runs"] += entry["runs"]

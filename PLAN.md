@@ -467,6 +467,10 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
   ledger (successful ones) and the audit log (all, with the error if it failed).
 - `claude-cli` implemented: `[claude] provider = "cli"` sends the same requests through
   Claude Code's own sign-in, with tools and customizations off and API keys removed.
+- API keys: `[keys]` in the untracked `spriten.local.toml` (refused in `spriten.toml`),
+  else environment variables. Paid image engines `openai-api` and `opencode-api` need
+  `allow_metered` and are used only when pinned, requested or listed first. OpenCode
+  requests always send `x-opencode-session`; reported cost lands in the usage ledger.
 - Phase 5, effects and parallax implemented:
   - Element packs (`create_vfx_elements`, `list_vfx_elements`, `get_vfx_elements`): one
     image per element on a chroma key; `create_vfx(elementPackId)` moves them through

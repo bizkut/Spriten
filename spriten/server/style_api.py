@@ -75,6 +75,8 @@ class StyleMixin:
             self._claude_checked = True
             if self.config.claude.provider == "cli":
                 from ..engines.claude_cli import ClaudeCliEngine as Engine
+            elif self.config.claude.provider == "opencode":
+                from ..engines.claude_api import ClaudeOpenCodeEngine as Engine
             else:
                 from ..engines.claude_api import ClaudeApiEngine as Engine
 
@@ -87,17 +89,21 @@ class StyleMixin:
             return self._claude_adapter
 
     def _claude_recorder(self, project: dict[str, Any], role: str):
+        provider = self.config.claude.provider
+        engine = "opencode-api" if provider == "opencode" else f"claude-{provider}"
+
         def record(call: dict[str, Any]) -> None:
             self._record_engine_call(
                 project["id"],
                 None,
-                engine=f"claude-{self.config.claude.provider}",
+                engine=engine,
                 model=call["model"],
                 role=role,
                 images=0,
                 tokens=call["tokens"],
                 duration_ms=call["durationMs"],
                 error=call["error"],
+                cost_usd=call.get("costUsd"),
             )
 
         return record
@@ -424,6 +430,8 @@ class StyleMixin:
                             filename=f"board-{pv['idx']}-raw.png",
                             reference_images=refs,
                             reference_notes=notes,
+                            width=BOARD_SIZE[0],
+                            height=BOARD_SIZE[1],
                             metadata={"styleBoard": True, "batchId": batch_id},
                         )
                     )

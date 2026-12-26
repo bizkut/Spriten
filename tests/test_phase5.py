@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import io
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -10,15 +13,26 @@ import uuid
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
-from spriten.config import ClaudeConfig, ConfigError, load_config
-from spriten.engines.base import Capabilities
+from spriten.config import (
+    REMOTE_ENGINES,
+    ClaudeConfig,
+    ConfigError,
+    KeysConfig,
+    OpenCodeConfig,
+    load_config,
+)
+from spriten.engines.base import Capabilities, EngineError, ImageRequest
 from spriten.engines.claude_cli import ClaudeCliEngine, ClaudeCliError
+from spriten.engines.images_api import ImagesApiEngine
+from spriten.engines.opencode import opencode_headers
 from spriten.pipeline import chroma, parallax, vfx_elements, vfx_sheet
 from spriten.server.app import create_app
 
@@ -100,6 +114,180 @@ print(json.dumps({{"type": "result", "is_error": False, "result": '{{"summary": 
     cfg_file.write_text('[claude]\nprovider = "login"\n')
     with pytest.raises(ConfigError, match="provider"):
         load_config(cfg_file)
+
+
+def _png_reply(cost=None, size=(1024, 1024)):
+    buf = io.BytesIO()
+    img = Image.new("RGB", size, (254, 254, 254))
+    ImageDraw.Draw(img).rectangle([300, 300, 700, 800], fill=(180, 60, 60))
+    img.save(buf, format="JPEG")  # providers may ignore output_format
+    usage = {"total_tokens": 40, **({"cost": cost} if cost is not None else {})}
+    return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(buf.getvalue()).decode()}], "usage": usage})
+
+
+@pytest.fixture
+def api_calls(monkeypatch):
+    """Records requests; `reply` decides the answer."""
+    calls = []
+    state = {"reply": lambda req: _png_reply()}
+
+    def handler(request):
+        request.read()
+        calls.append(request)
+        return state["reply"](request)
+
+    real = httpx.Client
+    monkeypatch.setattr(
+        "spriten.engines.images_api.httpx.Client",
+        lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+    )
+    for name in ("ANTHROPIC", "OPENAI", "OPENCODE"):
+        monkeypatch.delenv(f"{name}_API_KEY", raising=False)
+    calls_state = SimpleNamespace(calls=calls, state=state)
+    return calls_state
+
+
+def _paid_config(tmp_path, *, image=("codex-cli", "openai-api", "opencode-api"), allow=True):
+    cfg = make_config(tmp_path)
+    return replace(
+        cfg,
+        engines=replace(cfg.engines, image=image, remote_engines=REMOTE_ENGINES, allow_metered=allow),
+        keys=KeysConfig(openai="sk-openai-secret", opencode="oc-opencode-secret"),
+    )
+
+
+def test_keys_are_read_only_from_the_personal_file(tmp_path, monkeypatch):
+    for name in ("ANTHROPIC", "OPENAI", "OPENCODE"):
+        monkeypatch.delenv(f"{name}_API_KEY", raising=False)
+    shared, personal = tmp_path / "spriten.toml", tmp_path / "spriten.local.toml"
+    shared.write_text('[engines]\nremote_engines = ["codex-cli"]\n')
+    personal.write_text('[keys]\nopenai = " sk-one \\n"\n')
+    cfg = load_config(shared)
+    assert cfg.api_key("openai") == "sk-one" and cfg.api_key("opencode") == ""
+    assert "sk-one" not in repr(cfg)
+    assert "opencode-api" in cfg.engines.remote_engines  # cannot be declared local
+    monkeypatch.setenv("OPENAI_API_KEY", "from-env")
+    monkeypatch.setenv("OPENCODE_API_KEY", "from-env")
+    assert cfg.api_key("openai") == "sk-one" and cfg.api_key("opencode") == "from-env"
+
+    for bad in ('openai = "sk two"', "openai = 12345", 'openia = "sk-typo"'):
+        personal.write_text(f"[keys]\n{bad}\n")
+        with pytest.raises(ConfigError) as exc:
+            load_config(shared)
+        assert not any(secret in str(exc.value) for secret in ("sk two", "12345", "sk-typo")), bad
+    personal.unlink()
+    shared.write_text('[keys]\nopenai = "sk-shared"\n')
+    with pytest.raises(ConfigError, match="spriten.local.toml") as exc:
+        load_config(shared)
+    assert "sk-shared" not in str(exc.value)
+
+
+def test_opencode_images_send_the_session_header_and_record_cost(tmp_path, api_calls):
+    api_calls.state["reply"] = lambda req: _png_reply(cost=0.03)
+    with TestClient(create_app(_paid_config(tmp_path), engines={"codex-cli": ArtStub()})) as client:
+        pid = _project(client, engine="opencode-api")
+        gid = client.post("/v1/generations", json={"projectId": pid, "prompt": "chest"}).json()["generationId"]
+        gen = _poll(client, f"/v1/generations/{gid}")
+        assert gen["status"] == "succeeded", gen
+        assert gen["variants"][0]["engine"] == "opencode-api" and gen["variants"][0]["model"] == "seedream-5.5"
+        vid = client.post("/v1/parallax", json={"projectId": pid, "prompt": "hills", "layers": 2}).json()["parallaxId"]
+        _poll(client, f"/v1/parallax/{vid}")
+        usage = client.get("/v1/usage").json()["byEngine"]["opencode-api"]
+        exposed = "".join(client.get(u).text for u in ("/v1/status", "/v1/engines", "/v1/audit", "/v1/usage"))
+    first = api_calls.calls[0]
+    assert str(first.url) == "https://opencode.ai/inference/openrouter/api/v1/images"
+    assert first.headers["authorization"] == "Bearer oc-opencode-secret"
+    assert first.headers["user-agent"].startswith("spriten/")
+    assert re.fullmatch(r"ses_[0-9a-f]{26}", first.headers["x-opencode-session"])
+    assert json.loads(first.content)["aspect_ratio"] == "1:1"
+    wide = json.loads(api_calls.calls[1].content)
+    assert wide["aspect_ratio"] == "16:9" and "input_references" not in wide
+    assert json.loads(api_calls.calls[2].content)["input_references"][0]["image_url"]["url"].startswith("data:image/png;base64,")
+    # The same request keeps its session; another one gets its own.
+    assert api_calls.calls[1].headers["x-opencode-session"] != first.headers["x-opencode-session"]
+    assert opencode_headers("a") == opencode_headers("a") != opencode_headers("b")
+    assert usage["meteredRuns"] == usage["images"] == len(api_calls.calls)
+    assert usage["reportedCostUsd"] == pytest.approx(0.03 * len(api_calls.calls))
+    assert "secret" not in exposed
+
+
+def test_openai_images_use_edits_for_references(tmp_path, api_calls):
+    engine = ImagesApiEngine("openai-api", _paid_config(tmp_path))
+    raw = engine.generate(ImageRequest(prompt="a chest", out_dir=tmp_path / "out"))
+    with Image.open(raw.path) as img:
+        assert img.format == "PNG"
+    engine.generate(
+        ImageRequest(prompt="again", out_dir=tmp_path / "out", reference_images=[raw.path], reference_notes=["STYLE only"])
+    )
+    plain, edit = api_calls.calls
+    assert str(plain.url) == "https://api.openai.com/v1/images/generations"
+    assert "x-opencode-session" not in plain.headers
+    assert json.loads(plain.content)["model"] == "gpt-image-2.6-flare"
+    assert str(edit.url) == "https://api.openai.com/v1/images/edits"
+    assert b'name="image[]"' in edit.content and b"Image 1: STYLE only" in edit.content
+
+    api_calls.state["reply"] = lambda req: httpx.Response(401, json={"error": {"message": "wrong key sk-openai-secret"}})
+    with pytest.raises(EngineError) as exc:
+        engine.generate(ImageRequest(prompt="x", out_dir=tmp_path / "out"))
+    assert exc.value.code == "PROVIDER_AUTH" and "secret" not in json.dumps(exc.value.to_dict())
+    for reply in (httpx.Response(200, json={"data": []}), httpx.Response(200, json={"data": [{"b64_json": "bm8="}]})):
+        api_calls.state["reply"] = lambda req, reply=reply: reply
+        with pytest.raises(EngineError) as exc:
+            engine.generate(ImageRequest(prompt="x", out_dir=tmp_path / "out"))
+        assert exc.value.code == "INVALID_OUTPUT"
+
+
+def test_paid_image_engines_never_run_unasked(tmp_path, api_calls):
+    class Down(ArtStub):
+        def health(self):
+            return {"engine": "codex-cli", "ok": False, "error": "signed out"}
+
+    # Codex is down: Spriten reports that instead of spending money.
+    with TestClient(create_app(_paid_config(tmp_path / "a"), engines={"codex-cli": Down()})) as client:
+        res = client.post("/v1/projects", json={"name": "x"})
+        assert res.status_code == 503 and res.json()["code"] == "ENGINE_UNAVAILABLE"
+        res = client.post("/v1/projects", json={"name": "x", "engine": "openai-api", "localOnly": True})
+        assert res.status_code == 503
+    with TestClient(create_app(_paid_config(tmp_path / "b", allow=False), engines={"codex-cli": ArtStub()})) as client:
+        res = client.post("/v1/projects", json={"name": "x", "engine": "openai-api"})
+        assert res.status_code == 503 and "allow_metered" in res.json()["message"]
+    # Listed first, it is the default.
+    cfg = _paid_config(tmp_path / "c", image=("opencode-api", "codex-cli"))
+    with TestClient(create_app(cfg, engines={"codex-cli": ArtStub()})) as client:
+        assert client.post("/v1/projects", json={"name": "x"}).json()["engineId"] == "opencode-api"
+        # A project on another engine still never falls back to it.
+        pid = client.post("/v1/projects", json={"name": "y", "engine": "codex-cli"}).json()["id"]
+    with TestClient(create_app(cfg, engines={"codex-cli": Down()})) as client:
+        res = client.post("/v1/generations", json={"projectId": pid, "prompt": "chest"})
+        assert res.status_code == 503 and res.json()["code"] == "ENGINE_UNAVAILABLE"
+    assert api_calls.calls == []
+
+
+def test_claude_through_opencode(tmp_path, monkeypatch):
+    calls = []
+
+    def post(url, **kw):
+        calls.append((url, kw["headers"]))
+        body = {"content": [{"type": "text", "text": '{"summary": "misty"}'}], "usage": {"input_tokens": 9, "output_tokens": 1, "cost": 0.002}}
+        return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("spriten.engines.claude_api.httpx.post", post)
+    monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
+    monkeypatch.delenv("SPRITEN_CLAUDE_MODEL", raising=False)
+    base = replace(_paid_config(tmp_path), claude=ClaudeConfig(model="claude-haiku-5-5", provider="opencode"))
+    for plan, path in (("balance", ""), ("go", "/go")):
+        calls.clear()
+        cfg = replace(base, data_dir=tmp_path / plan, opencode=OpenCodeConfig(plan=plan))
+        with TestClient(create_app(cfg, engines={"codex-cli": StubEngine()})) as client:
+            pid = _project(client)
+            style = client.post(f"/v1/projects/{pid}/style", json={"description": "misty harbour"}).json()
+            assert style["status"] == "completed", style
+            usage = client.get("/v1/usage").json()["byEngine"]["opencode-api"]
+        assert {url for url, _ in calls} == {f"https://opencode.ai/inference{path}/anthropic/v1/messages"}
+        for _, headers in calls:
+            assert headers["authorization"] == "Bearer oc-opencode-secret" and "x-api-key" not in headers
+            assert headers["x-opencode-session"].startswith("ses_") and headers["user-agent"].startswith("spriten/")
+        assert usage["runs"] == 2 and usage["images"] == 0 and usage["reportedCostUsd"] == pytest.approx(0.004)
 
 
 # --- image steps ----------------------------------------------------------

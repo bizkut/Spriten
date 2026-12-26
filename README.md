@@ -36,8 +36,10 @@ Character packages export to Godot, Phaser, Unity, GameMaker and RPG Maker MZ.
 |---|---|---|---|
 | `codex-cli` | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT | about 30–80 s per image | No |
 | `local-mlx` | about 6 GB of disk, 10 GB of free memory | about 25–60 s per image on an M4 Pro | Yes |
+| `openai-api` | OpenAI API key | varies | No |
+| `opencode-api` | [OpenCode](https://opencode.ai/docs/console/) API key with a balance | varies | No |
 
-Spriten has no credits or subscription. Codex images count towards your ChatGPT plan's limits.
+Spriten itself has no credits or subscription. Codex images count towards your ChatGPT plan's limits. The two API engines are billed per image by their provider.
 
 ## Get started
 
@@ -98,7 +100,27 @@ image = ["local-mlx"]
 
 - **Work offline:** set `offline = true` under `[local]`, or start the server with `SPRITEN_OFFLINE=1`.
 - **Keep one project private:** create it with `localOnly: true`. Remote engines are then refused for that project.
-- **Claude (optional):** set `allow_metered = true` under `[engines]` and Claude describes style boards and refines the style rules. By default it uses your paid `ANTHROPIC_API_KEY`; set `provider = "cli"` under `[claude]` to use an installed [Claude Code](https://code.claude.com/docs) that is signed in with a Claude subscription instead. Claude never draws images, and is never used for `localOnly` projects.
+- **Claude (optional):** set `allow_metered = true` under `[engines]` and Claude describes style boards and refines the style rules. `provider` under `[claude]` picks how: `"api"` (Anthropic key), `"opencode"` (OpenCode key), or `"cli"` (an installed [Claude Code](https://code.claude.com/docs) signed in with a Claude subscription). Claude never draws images, and is never used for `localOnly` projects.
+
+### API keys
+
+Keys go in `spriten.local.toml`. Spriten refuses to start if it finds one in `spriten.toml`, because that file is shared through git.
+
+```toml
+[keys]
+openai = "sk-..."
+opencode = "oc_sk_..."
+anthropic = "sk-ant-..."
+
+[engines]
+image = ["codex-cli", "local-mlx", "opencode-api"]
+allow_metered = true
+```
+
+- Without an entry, `OPENAI_API_KEY`, `OPENCODE_API_KEY` and `ANTHROPIC_API_KEY` from the environment are used.
+- Choose a paid image engine per project with `engine: "opencode-api"`, or list it first to make it the default. It is never used as an automatic fallback.
+- Model names are under `[openai]` and `[opencode]`. **Check the price first:** on OpenCode, one image costs 2–3.5 cents with `seedream-5.5` but about $1 with `gpt-image-2.5-sunburst` (December 2026).
+- OpenCode requests carry the `x-opencode-session` header and a `spriten/<version>` user agent, as OpenCode asks. The Go plan doesn't include images.
 
 `get_usage` shows what each engine was used for, and `get_audit_log` lists every engine call and whether it left your computer.
 
