@@ -1,7 +1,9 @@
-# 8787 is taken by opencode-proxy on this Mac.
-port = 8788
-data_dir = "/Volumes/Thunder/AI/Spriten/var"
-models_dir = "/Volumes/Thunder/AI/Spriten/models"
+# Shared defaults. Put personal changes in spriten.local.toml (same layout, not
+# tracked by git); it overrides single keys of this file.
+port = 8787
+# Relative paths start at this file's folder.
+data_dir = "var"
+models_dir = "models"
 
 [server]
 host = "127.0.0.1"
@@ -11,7 +13,8 @@ max_active_jobs = 5
 image = ["codex-cli", "local-mlx"]
 # Router fallback order (filtered by configured engines + localOnly/offline hard filter).
 fallback = ["codex-cli", "local-mlx"]
-allow_metered = true
+# true lets the paid Claude API describe style boards (needs ANTHROPIC_API_KEY).
+allow_metered = false
 remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
 
 [local]
@@ -40,7 +43,8 @@ matte_input_size = 1024
 offline = false
 
 [claude]
-# metered text/vision helper; requires allow_metered = true and a verified key.
+# Paid text/vision helper, never draws images. Used only when allow_metered = true
+# and ANTHROPIC_API_KEY works.
 # model can be overridden with SPRITEN_CLAUDE_MODEL; leave empty to disable.
 model = "claude-haiku-5-5"
 

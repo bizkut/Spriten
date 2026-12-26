@@ -561,8 +561,13 @@ def create_vfx(
     loop: bool | None = None,
     seed: int | None = None,
     colors: list[str] | None = None,
+    elementPackId: str | None = None,
 ):
-    """Render a procedural VFX effect: PNG sequence, sheet, VP9-alpha WebM, ZIP, Godot billboard."""
+    """Render a preset effect: PNG sequence, sheet, VP9-alpha WebM, ZIP, Godot billboard.
+
+    With elementPackId (from create_vfx_elements) the preset moves AI-drawn elements
+    instead of simple shapes.
+    """
     body: dict[str, Any] = {"preset": preset}
     for key, value in (
         ("projectId", projectId),
@@ -572,6 +577,7 @@ def create_vfx(
         ("loop", loop),
         ("seed", seed),
         ("colors", colors),
+        ("elementPackId", elementPackId),
     ):
         if value is not None:
             body[key] = value
@@ -590,6 +596,107 @@ def list_vfx(projectId: str | None = None):
     """List rendered VFX effects."""
     params = {"projectId": projectId} if projectId else None
     return _request("GET", "/v1/vfx", params=params)
+
+
+def _body(**fields: Any) -> dict[str, Any]:
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+@mcp.tool()
+def create_vfx_elements(
+    projectId: str,
+    elements: list[str] | None = None,
+    prompt: str | None = None,
+    name: str | None = None,
+    size: int | None = None,
+    requestId: str | None = None,
+):
+    """Draw reusable effect elements in the project's style; one image per element.
+
+    elements: flame, smoke, shard, leaf, rune (default) plus spark, droplet. `prompt` is
+    an optional theme. Poll get_vfx_elements, then pass elementPackId to create_vfx.
+    """
+    return _request(
+        "POST",
+        "/v1/vfx/elements",
+        json_body=_body(
+            projectId=projectId, elements=elements, prompt=prompt, name=name, size=size, requestId=requestId
+        ),
+    )
+
+
+@mcp.tool()
+def get_vfx_elements(elementPackId: str):
+    """Get an element pack: job status, element images and inline contact sheet."""
+    return _with_image(_request("GET", f"/v1/vfx/elements/{elementPackId}"))
+
+
+@mcp.tool()
+def list_vfx_elements(projectId: str | None = None):
+    """List AI-drawn element packs."""
+    return _request("GET", "/v1/vfx/elements", params=_body(projectId=projectId))
+
+
+@mcp.tool()
+def create_ai_vfx(
+    projectId: str,
+    prompt: str,
+    size: int | None = None,
+    frameCount: int | None = None,
+    fps: int | None = None,
+    loop: bool | None = None,
+    requestId: str | None = None,
+):
+    """Draw a complete animated effect from a prompt in one image (async; poll get_vfx).
+
+    frameCount: 4, 6, 8, 9 (default), 12 or 16. Outputs match create_vfx.
+    """
+    return _request(
+        "POST",
+        "/v1/vfx/ai",
+        json_body=_body(
+            projectId=projectId,
+            prompt=prompt,
+            size=size,
+            frameCount=frameCount,
+            fps=fps,
+            loop=loop,
+            requestId=requestId,
+        ),
+    )
+
+
+# --- parallax backgrounds ----------------------------------------------
+@mcp.tool()
+def create_parallax(
+    projectId: str,
+    prompt: str,
+    layers: int | None = None,
+    size: str | None = None,
+    requestId: str | None = None,
+):
+    """Draw a parallax background of 2-5 layers that repeat horizontally (async).
+
+    size: 320x180, 480x270 (default), 640x360 or 960x540. Uses one image per layer.
+    Poll get_parallax for the layers, preview, Godot scene and ZIP.
+    """
+    return _request(
+        "POST",
+        "/v1/parallax",
+        json_body=_body(projectId=projectId, prompt=prompt, layers=layers, size=size, requestId=requestId),
+    )
+
+
+@mcp.tool()
+def get_parallax(parallaxId: str):
+    """Get a parallax background: job status, layers with scroll speeds, inline preview."""
+    return _with_image(_request("GET", f"/v1/parallax/{parallaxId}"), "preview")
+
+
+@mcp.tool()
+def list_parallax(projectId: str | None = None):
+    """List parallax backgrounds."""
+    return _request("GET", "/v1/parallax", params=_body(projectId=projectId))
 
 
 # --- music -------------------------------------------------------------

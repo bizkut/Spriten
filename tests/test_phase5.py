@@ -1,0 +1,344 @@
+from __future__ import annotations
+
+import json
+import math
+import shutil
+import subprocess
+import time
+import uuid
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+
+from spriten.config import ConfigError, load_config
+from spriten.engines.base import Capabilities
+from spriten.pipeline import chroma, parallax, vfx_elements, vfx_sheet
+from spriten.server.app import create_app
+
+from .helpers import PALETTE, StubEngine, make_config
+
+
+def _alpha(img: Image.Image) -> np.ndarray:
+    return np.asarray(img.convert("RGBA"))[:, :, 3]
+
+
+def _colors(img: Image.Image) -> set[str]:
+    arr = np.asarray(img.convert("RGBA"))
+    return {f"#{r:02X}{g:02X}{b:02X}" for r, g, b in np.unique(arr[arr[:, :, 3] > 0][:, :3], axis=0)}
+
+
+# --- config ---------------------------------------------------------------
+def test_local_config_overrides_single_keys_and_paths_follow_the_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("SPRITEN_PORT", raising=False)
+    cfg_file = tmp_path / "spriten.toml"
+    cfg_file.write_text('port = 1111\ndata_dir = "store"\n[engines]\nallow_metered = false\nimage = ["local-mlx"]\n')
+    monkeypatch.chdir("/")
+    assert load_config(cfg_file).data_dir == (tmp_path / "store").resolve()
+    assert load_config(cfg_file).models_dir == (tmp_path / "models").resolve()
+
+    personal = tmp_path / "spriten.local.toml"
+    personal.write_text("port = 2222\n[engines]\nallow_metered = true\n")
+    cfg = load_config(cfg_file)
+    assert (cfg.port, cfg.engines.allow_metered, cfg.engines.image) == (2222, True, ("local-mlx",))
+
+    personal.write_text("port = ")
+    with pytest.raises(ConfigError, match="spriten.local.toml"):
+        load_config(cfg_file)
+
+
+# --- image steps ----------------------------------------------------------
+def test_chroma_key_avoids_the_art_colors_and_clears_enclosed_gaps():
+    assert chroma.choose_key(["#FF20F0", "#301030"]) == "green"
+    assert chroma.choose_key(["#10F010", "#103010"]) == "magenta"
+    assert chroma.choose_key(None, "purple arcane blast") == "green"
+
+    img = Image.new("RGB", (300, 300), (246, 12, 238))  # engines rarely hit the exact key
+    d = ImageDraw.Draw(img)
+    d.ellipse([60, 60, 240, 240], fill=(240, 200, 60))
+    d.ellipse([120, 120, 180, 180], fill=(246, 12, 238))
+    out = chroma.key_out(img, "magenta")
+    assert out.method == "chroma"
+    alpha = _alpha(out.image)
+    assert alpha[150, 150] == 0 and alpha[0, 0] == 0 and alpha[90, 150] == 255
+
+    # Another plain background: only the part connected to the border goes.
+    white = Image.new("RGB", (300, 300), (252, 252, 252))
+    ImageDraw.Draw(white).ellipse([60, 60, 240, 240], fill=(40, 60, 160))
+    ImageDraw.Draw(white).ellipse([120, 120, 180, 180], fill=(252, 252, 252))
+    out = chroma.key_out(white, "magenta")
+    assert out.method == "border" and _alpha(out.image)[150, 150] == 255 and _alpha(out.image)[0, 0] == 0
+
+
+def test_effect_sheet_keeps_register_and_reports_bad_frames():
+    sheet = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sheet)
+    for i in range(9):
+        r, c = divmod(i, 3)
+        cx, cy = c * 200 + 100 + i * 4, r * 200 + 100  # drifts right by 4 px per frame
+        d.ellipse([cx - 30, cy - 30, cx + 30, cy + 30], fill=(240, 120, 40, 255))
+    # A spark of frame 1 that reaches into cell 2 must stay with frame 1.
+    d.rectangle([170, 95, 210, 105], fill=(255, 255, 255, 255))
+    got = vfx_sheet.slice_effect_sheet(sheet, 9)
+    assert got.defects == []
+    assert (np.asarray(got.cells[0])[:, :, :3] == 255).all(axis=2).sum() == 41 * 11
+    assert not (np.asarray(got.cells[1])[:, :, :3] == 255).all(axis=2).any()
+    frames, colors = vfx_sheet.finish_frames(got.cells, 64, PALETTE)
+    centers = [np.nonzero(_alpha(f))[1].mean() for f in frames[1:]]
+    steps = np.diff(centers)
+    assert (steps > 0).all() and np.ptp(steps) < 1.0
+    assert set().union(*map(_colors, frames)) <= set(PALETTE) and colors == PALETTE
+
+    d.rectangle([20, 90, 580, 110], fill=(255, 255, 255, 255))  # joins the first row
+    d.rectangle([400, 400, 600, 600], fill=(0, 0, 0, 0))  # empties the last cell
+    flags = {x["frame"]: x["flags"] for x in vfx_sheet.slice_effect_sheet(sheet, 9).defects}
+    assert flags[9] == ["empty"] and any("joined" in f for f in flags.values())
+
+
+def _noisy_hills(width: int, height: int) -> Image.Image:
+    rng = np.random.default_rng(3)
+    arr = np.zeros((height, width, 4), dtype=np.uint8)
+    xs = np.arange(width)
+    ridge = (height * 0.5 + 14 * np.sin(xs / 17.0) + 9 * np.sin(xs / 7.0 + 1)).astype(int)
+    for x in range(width):
+        arr[ridge[x] :, x, :3] = rng.integers(40, 160, (height - ridge[x], 3))
+        arr[ridge[x] :, x, 3] = 255
+    return Image.fromarray(arr, "RGBA")
+
+
+def test_wrap_horizontal_makes_edges_continue_without_new_colors():
+    src = _noisy_hills(240, 90)
+    out = parallax.wrap_horizontal(src, 200)
+    a, s = np.asarray(out), np.asarray(src)
+    assert out.size == (200, 90)
+    # Column 0 is the original neighbor of the last column, unless the cut is at x=0.
+    assert (a[:, 199] == s[:, 199]).all()
+    continued = (a[:, 0] == s[:, 200]).all(axis=1)
+    assert continued.mean() > 0.8
+    assert set(map(tuple, a.reshape(-1, 4))) <= set(map(tuple, s.reshape(-1, 4)))
+    with pytest.raises(ValueError):
+        parallax.wrap_horizontal(src, 240)
+
+
+def test_element_frames_loop_and_only_use_available_elements():
+    leaf = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    ImageDraw.Draw(leaf).polygon([(32, 4), (56, 40), (32, 60), (8, 40)], fill=(56, 183, 100, 255))
+    # Every preset must render, even when the pack lacks its preferred element.
+    for preset in vfx_elements.PRESETS:
+        r = vfx_elements.render_element_frames(
+            preset, {"leaf": leaf}, size=48, frame_count=6, loop=True, seed=1, palette=PALETTE
+        )
+        assert r["elementsUsed"] == ["leaf"], preset
+        assert any(_alpha(f).any() for f in r["frames"]), preset
+        assert set().union(*map(_colors, r["frames"])) <= set(PALETTE), preset
+        assert set(np.unique(np.stack([_alpha(f) for f in r["frames"]]))) <= {0, 255}, preset
+    for preset in ("flame", "leaf", "rune", "aura", "rain"):
+        frames = vfx_elements.render_element_frames(
+            preset, {"leaf": leaf}, size=64, frame_count=12, loop=True, seed=1, palette=PALETTE
+        )["frames"]
+        diffs = [np.abs(np.asarray(a, float) - np.asarray(b, float)).mean() for a, b in zip(frames, frames[1:])]
+        wrap = np.abs(np.asarray(frames[-1], float) - np.asarray(frames[0], float)).mean()
+        assert wrap <= max(diffs) * 1.3, preset
+
+
+# --- service and HTTP -----------------------------------------------------
+class ArtStub(StubEngine):
+    """Draws keyed elements, effect sheets and parallax layers."""
+
+    def __init__(self, *, bad_sheets: int = 0, capabilities: Capabilities | None = None):
+        super().__init__()
+        self.bad_sheets = bad_sheets
+        if capabilities is not None:
+            self.capabilities = capabilities
+
+    def generate(self, req):
+        meta = req.metadata
+        kind = next((k for k in ("vfxElement", "effectSheet", "parallaxLayer") if meta.get(k)), None)
+        if kind is None:
+            return super().generate(req)
+        self.calls += 1
+        self.requests.append(req)
+        key = chroma.KEYS[meta["key"]] if meta.get("key") else (90, 160, 230)
+        img = Image.new("RGB", (900, 600), key)
+        d = ImageDraw.Draw(img)
+        if kind == "vfxElement":
+            d.ellipse([300, 150, 600, 450], fill=(230, 120, 60), outline=(40, 30, 50), width=12)
+        elif kind == "effectSheet":
+            rows, cols = meta["gridRows"], meta["gridCols"]
+            cw, ch = 900 / cols, 600 / rows
+            bad = self.bad_sheets > 0
+            self.bad_sheets -= 1
+            for i in range(rows * cols - (1 if bad else 0)):
+                r, c = divmod(i, cols)
+                rad = min(cw, ch) * (0.12 + 0.25 * math.sin(math.pi * (i + 1) / (rows * cols + 1)))
+                cx, cy = (c + 0.5) * cw, (r + 0.5) * ch
+                d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(240, 200, 90))
+        elif meta["parallaxLayer"] == "sky":
+            d.ellipse([600, 60, 720, 180], fill=(250, 240, 180))
+        else:
+            for x in range(0, 900, 4):
+                d.rectangle([x, 380 + 50 * math.sin(x / 90), x + 3, 600], fill=(60, 110 + x % 3 * 12, 70))
+        path = req.out_dir / req.filename
+        req.out_dir.mkdir(parents=True, exist_ok=True)
+        img.save(path)
+        return self._return(path, img.size)
+
+
+@pytest.fixture
+def client(tmp_path):
+    engine = ArtStub()
+    with TestClient(create_app(make_config(tmp_path), engines={"codex-cli": engine})) as c:
+        c.engine = engine
+        yield c
+
+
+def _project(client, **extra) -> str:
+    res = client.post("/v1/projects", json={"name": "P5", "resolution": "64x64", "palette": PALETTE, **extra})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def _poll(client, url: str) -> dict:
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        body = client.get(url).json()
+        if body["status"] in ("succeeded", "failed"):
+            return body
+        time.sleep(0.03)
+    raise AssertionError(f"{url} did not finish")
+
+
+def _godot(project_dir: Path, script: str) -> str:
+    godot = shutil.which("godot")
+    if not godot:
+        pytest.skip("godot not installed")
+    (project_dir / "project.godot").write_text('config_version=5\n[application]\nconfig/name="t"\n')
+    (project_dir / "check.gd").write_text(script)
+    base = [godot, "--headless", "--path", str(project_dir)]
+    subprocess.run([*base, "--import"], capture_output=True, timeout=120)
+    run = subprocess.run([*base, "--script", "res://check.gd"], capture_output=True, text=True, timeout=60)
+    return run.stdout + run.stderr
+
+
+def test_element_pack_then_effect_from_it(client):
+    pid = _project(client)
+    request_id = str(uuid.uuid4())
+    body = {"projectId": pid, "elements": ["flame", "shard", "flame"], "size": 64, "requestId": request_id}
+    res = client.post("/v1/vfx/elements", json=body)
+    assert res.status_code == 202, res.text
+    pack_id = res.json()["elementPackId"]
+    early = client.post("/v1/vfx", json={"preset": "explosion", "elementPackId": pack_id})
+    pack = _poll(client, f"/v1/vfx/elements/{pack_id}")
+    assert pack["status"] == "succeeded", pack
+    assert early.status_code in (200, 400)  # 400 while still drawing
+    assert [e["element"] for e in pack["elements"]] == ["flame", "shard"]
+    for item in pack["elements"]:
+        with Image.open(item["path"]) as img:
+            assert img.size == (64, 64) and _colors(img) <= set(PALETTE)
+            assert _alpha(img)[0, 0] == 0 and _alpha(img)[32, 32] == 255
+    assert Path(pack["contactSheet"]["path"]).is_file()
+
+    replay = client.post("/v1/vfx/elements", json=body).json()
+    assert replay["idempotentReplay"] is True and replay["elementPackId"] == pack_id
+    assert client.engine.calls == 2
+    clash = client.post("/v1/parallax", json={"projectId": pid, "prompt": "x", "requestId": request_id})
+    assert clash.status_code == 400
+
+    vfx = client.post("/v1/vfx", json={"preset": "explosion", "elementPackId": pack_id, "size": 64, "frameCount": 6})
+    assert vfx.status_code == 200, vfx.text
+    vfx = vfx.json()
+    assert vfx["projectId"] == pid and vfx["elementPackId"] == pack_id and vfx["status"] == "succeeded"
+    assert vfx["meta"]["elementsUsed"] == ["flame", "shard"] and vfx["meta"]["styleLocked"] is True
+    with Image.open(vfx["sheet"]["path"]) as sheet:
+        assert sheet.size == (64 * 6, 64) and _colors(sheet) <= set(PALETTE)
+    assert client.engine.calls == 2  # reusing a pack costs no image
+
+    other = _project(client)
+    res = client.post("/v1/vfx", json={"preset": "flame", "elementPackId": pack_id, "projectId": other})
+    assert res.status_code == 400
+    assert client.post("/v1/vfx", json={"preset": "flame", "elementPackId": "vep_x"}).status_code == 404
+    for bad in ([], ["fire"], "flame"):
+        assert client.post("/v1/vfx/elements", json={"projectId": pid, "elements": bad}).status_code == 400
+    assert client.get(f"/v1/vfx/elements?projectId={other}").json()["count"] == 0
+    usage = client.get("/v1/usage").json()["byEngine"]["codex-cli"]
+    assert usage["images"] == 2
+
+
+def test_ai_effect_retries_a_bad_sheet_and_fails_cleanly(client):
+    pid = _project(client)
+    client.engine.bad_sheets = 1
+    vid = client.post(
+        "/v1/vfx/ai", json={"projectId": pid, "prompt": "fire burst", "frameCount": 6, "size": 64, "loop": True}
+    ).json()["vfxId"]
+    vfx = _poll(client, f"/v1/vfx/{vid}")
+    assert vfx["status"] == "succeeded", vfx
+    assert vfx["preset"] == "ai" and len(vfx["frames"]) == 6 and vfx["meta"]["attempts"] == 2
+    assert vfx["loop"] is True and vfx["webm"]["hasAlpha"] is True
+    with zipfile.ZipFile(vfx["zip"]["path"]) as zf:
+        assert {"frames/frame-006.png", "godot/effect_frames.tres"} <= set(zf.namelist())
+
+    client.engine.bad_sheets = 2
+    vid = client.post("/v1/vfx/ai", json={"projectId": pid, "prompt": "fire burst"}).json()["vfxId"]
+    vfx = _poll(client, f"/v1/vfx/{vid}")
+    assert vfx["status"] == "failed" and vfx["error"]["code"] == "INVALID_OUTPUT"
+    assert vfx["error"]["hint"]["details"]["defects"] == [{"frame": 9, "flags": ["empty"]}]
+    assert vfx["frames"] == [] and vfx["sheet"] is None
+    assert {v["status"] for v in client.get(f"/v1/vfx?projectId={pid}").json()["vfx"]} == {"succeeded", "failed"}
+
+    assert client.post("/v1/vfx/ai", json={"projectId": pid, "prompt": "x", "frameCount": 7}).status_code == 400
+    assert client.post("/v1/vfx/ai", json={"projectId": pid}).status_code == 400
+    assert client.post("/v1/vfx/ai", json={"projectId": "prj_x", "prompt": "x"}).status_code == 404
+
+
+def test_parallax_layers_repeat_and_load_in_godot(client, tmp_path):
+    pid = _project(client)
+    res = client.post(
+        "/v1/parallax", json={"projectId": pid, "prompt": "pine forest at dusk", "layers": 4, "size": "320x180"}
+    )
+    assert res.status_code == 202, res.text
+    doc = _poll(client, f"/v1/parallax/{res.json()['parallaxId']}")
+    assert doc["status"] == "succeeded", doc
+    assert [layer["name"] for layer in doc["layers"]] == ["sky", "far", "mid", "near"]
+    scrolls = [layer["scroll"] for layer in doc["layers"]]
+    assert scrolls == sorted(scrolls)
+    for i, layer in enumerate(doc["layers"]):
+        with Image.open(layer["path"]) as img:
+            assert img.size == (320, 180) and _colors(img) <= set(PALETTE)
+            alpha = _alpha(img)
+        assert layer["seam"]["ok"] is True, layer
+        assert (alpha == 255).all() if i == 0 else (alpha[0] == 0).all() and (alpha[-1] == 255).all()
+    # Layers after the sky get it as a color reference.
+    assert [len(r.reference_images) for r in client.engine.requests] == [0, 1, 1, 1]
+
+    game = tmp_path / "game"
+    game.mkdir()
+    with zipfile.ZipFile(doc["zip"]["path"]) as zf:
+        zf.extractall(game)
+    assert json.loads((game / "parallax.json").read_text())["width"] == 320
+    out = _godot(
+        game,
+        "extends SceneTree\nfunc _init():\n"
+        '    var n = load("res://godot/parallax.tscn").instantiate()\n'
+        '    print("LAYERS:", n.get_child_count(), " ", n.get_child(3).get_class(), " ", n.get_child(3).repeat_size, " ", n.get_child(3).get_child(0).texture.get_size())\n'
+        "    n.free()\n    quit(0)\n",
+    )
+    assert "LAYERS:4 Parallax2D (320.0, 0.0) (320.0, 180.0)" in out, out
+
+    for bad in ({"layers": 1}, {"layers": 6}, {"size": "100x100"}):
+        assert client.post("/v1/parallax", json={"projectId": pid, "prompt": "x", **bad}).status_code == 400
+    assert client.get("/v1/parallax/plx_x").status_code == 404
+
+
+def test_img2img_engines_get_no_guides_or_reference_layers(tmp_path):
+    engine = ArtStub(capabilities=Capabilities(seed=True, reference_images=True, structure_guide=False))
+    with TestClient(create_app(make_config(tmp_path), engines={"codex-cli": engine})) as client:
+        pid = _project(client)
+        vid = client.post("/v1/vfx/ai", json={"projectId": pid, "prompt": "spark", "frameCount": 4}).json()["vfxId"]
+        plx = client.post("/v1/parallax", json={"projectId": pid, "prompt": "hills", "layers": 2}).json()["parallaxId"]
+        assert _poll(client, f"/v1/vfx/{vid}")["status"] == "succeeded"
+        assert _poll(client, f"/v1/parallax/{plx}")["status"] == "succeeded"
+        assert all(not r.reference_images for r in engine.requests)
+        assert len({r.seed for r in engine.requests}) > 1

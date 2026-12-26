@@ -544,7 +544,7 @@ def test_vfx_render_and_webm_alpha(tmp_path):
         pid = proj["id"]
         assert svc.list_vfx_presets()["count"] == 43
         cap = svc.get_vfx_capabilities()
-        assert cap["aiVfx"] is False and cap["loopSupported"] and cap["alphaSupported"]
+        assert cap["aiVfx"] is True and cap["loopSupported"] and cap["alphaSupported"]
         with pytest.raises(APIError) as exc:
             svc.create_vfx({"preset": "not_a_preset"})
         assert exc.value.code == "VALIDATION_FAILED"
@@ -896,7 +896,7 @@ def test_http_phase3_routes(tmp_path):
 
         pres = client.get("/v1/vfx/presets")
         assert pres.status_code == 200 and pres.json()["count"] == 43
-        assert client.get("/v1/vfx/capabilities").json()["aiVfx"] is False
+        assert client.get("/v1/vfx/capabilities").json()["aiVfx"] is True
         v = client.post("/v1/vfx", json={"preset": "rune", "projectId": pid, "size": 48, "frameCount": 6, "fps": 12})
         assert v.status_code == 200, v.text
         vid = v.json()["vfxId"]

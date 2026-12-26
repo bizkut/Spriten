@@ -6,14 +6,18 @@ import base64
 import json
 import os
 import re
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
 from ..config import Config
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
+
+# Called once per request sent: {model, tokens, durationMs, error}.
+OnCall = Callable[[dict[str, Any]], None]
 
 
 class ClaudeApiEngine:
@@ -32,7 +36,7 @@ class ClaudeApiEngine:
     def available(self) -> bool:
         return bool(self._key() and self.model())
 
-    def _messages(self, content: Any, *, max_tokens: int = 256, system: str | None = None) -> str:
+    def _messages(self, content: Any, on_call: OnCall, *, max_tokens: int = 256) -> str:
         key = self._key()
         if not key:
             raise RuntimeError("ANTHROPIC_API_KEY is not set")
@@ -41,24 +45,33 @@ class ClaudeApiEngine:
             "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": content}],
         }
-        if system:
-            payload["system"] = system
         headers = {
             "x-api-key": key,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        resp = httpx.post(self.endpoint, headers=headers, json=payload, timeout=60.0)
-        resp.raise_for_status()
-        data = resp.json()
+        call: dict[str, Any] = {"model": payload["model"], "tokens": None, "error": None}
+        started = time.monotonic()
+        try:
+            resp = httpx.post(self.endpoint, headers=headers, json=payload, timeout=60.0)
+            resp.raise_for_status()
+            data = resp.json()
+            usage = data.get("usage") or {}
+            call["tokens"] = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+        except Exception as exc:
+            call["error"] = f"{type(exc).__name__}: {exc}"
+            raise
+        finally:
+            call["durationMs"] = round((time.monotonic() - started) * 1000)
+            on_call(call)
         parts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
         return "".join(parts)
 
-    def probe(self) -> dict[str, Any]:
+    def probe(self, on_call: OnCall) -> dict[str, Any]:
         if not self.available():
             return {"ok": False, "error": "key or model missing"}
         try:
-            self._messages("ping", max_tokens=1)
+            self._messages("ping", on_call, max_tokens=1)
             return {"ok": True, "model": self.model()}
         except Exception as exc:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -87,16 +100,22 @@ class ClaudeApiEngine:
             {"type": "text", "text": prompt},
         ]
 
-    def describe_board(self, image_path: Path, prompt: str) -> dict[str, Any]:
-        text = self._messages(self._image_content(image_path, prompt), max_tokens=300)
+    def describe_board(self, image_path: Path, prompt: str, on_call: OnCall) -> dict[str, Any]:
+        text = self._messages(self._image_content(image_path, prompt), on_call, max_tokens=300)
         return self._parse_json(text)
 
-    def style_bible_hints(self, image_path: Path, base_bible: dict[str, Any]) -> dict[str, Any]:
+    def style_bible_hints(
+        self, image_path: Path, base_bible: dict[str, Any], on_call: OnCall
+    ) -> dict[str, Any]:
         prompt = (
             "Analyze this game art style board. Return ONLY a JSON object with optional keys: "
-            "shading, dither, filter, texelDensity, proportions, promptBlock, negativeBlock, "
+            "shading, dither, filter, proportions (short strings), texelDensity (integer), "
+            "promptBlock (string, at most 40 words: how things are drawn, i.e. technique, line work, "
+            "color mood and light; it is added to the prompt of every later asset, so never name "
+            "objects, characters, plants or places from the board), "
+            "negativeBlock (string: rendering traits to avoid), "
             "outline {style, color, width}, light {dir, contrast}. Keep it short and consistent "
             f"with this base style: {json.dumps({k: base_bible.get(k) for k in ('artStyle', 'outline', 'shading', 'light')})}"
         )
-        text = self._messages(self._image_content(image_path, prompt), max_tokens=500)
+        text = self._messages(self._image_content(image_path, prompt), on_call, max_tokens=500)
         return self._parse_json(text)

@@ -7,7 +7,7 @@ into style-locked game assets. Detailed rationale and option analysis live in
 ## Locked decisions
 
 - **Stack**: Python 3.12 + uv. FastAPI/uvicorn daemon on `127.0.0.1` (default port
-  8787; this Mac uses 8788 via `spriten.toml`, 8787 is opencode-proxy), SQLite
+  8787; override it in the untracked `spriten.local.toml`), SQLite
   (`var/spriten.db`), asset store under `/Volumes/Thunder/AI/Spriten/var`, MCP stdio
   proxy (`spriten-mcp`) → daemon HTTP. Optional Streamable HTTP `/mcp` later.
 - **Auth**: `codex-cli` uses the existing ChatGPT login in `~/.codex/auth.json`
@@ -461,7 +461,19 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
     localEngineCalls=3; second daemon with codex-cli disabled: project pinned to
     codex-cli generated via local-mlx with audit routerFallback requested
     codex-cli -> used local-mlx, remoteEngineCalls=0.
-- After Phase 4: daemon moved to port 8788; Claude Haiku 5.5 enabled as the metered
-  text/vision helper for style boards and style bibles (never images). `localOnly`
-  projects and offline mode never reach Claude, not even its availability probe.
-- Paused after Phase 4 per user request (next: Phase 5 optional extensions).
+- After Phase 4: Claude Haiku 5.5 is the optional metered text/vision helper for style
+  boards and style bibles (never images). `localOnly` projects and offline mode never
+  reach Claude, not even its availability probe. Every Claude call is in the usage
+  ledger (successful ones) and the audit log (all, with the error if it failed).
+- Phase 5, effects and parallax implemented:
+  - Element packs (`create_vfx_elements`, `list_vfx_elements`, `get_vfx_elements`): one
+    image per element on a chroma key; `create_vfx(elementPackId)` moves them through
+    any of the 43 presets without further images.
+  - `create_ai_vfx`: all frames in one image, assigned to frames by connected shape so
+    particles are not cut; one retry, then `INVALID_OUTPUT` with the bad frames.
+  - Parallax (`create_parallax`, `get_parallax`, `list_parallax`): 2–5 layers that repeat
+    horizontally through a least-difference cut (no blending), Godot `Parallax2D` scene.
+- Shared settings live in `spriten.toml`, personal ones in the untracked
+  `spriten.local.toml`; relative paths start at the config file.
+- Decided against: rigging (small pixel art rotates badly; Godot/Spine do it better).
+- Still open in Phase 5: 3D library, 8-direction Character Studio.

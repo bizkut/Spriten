@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from spriten.config import EnginesConfig, LocalConfig
+from spriten.config import ClaudeConfig, EnginesConfig, LocalConfig
 from spriten.engines.base import EngineError, ImageRequest
 from spriten.engines.mflux_engine import LocalMlxEngine, model_status
 from spriten.pipeline import matte as matte_pipe
@@ -142,15 +142,15 @@ def test_claude_helper_never_reached_by_local_only_or_offline_projects(tmp_path,
         def available(self):
             return True
 
-        def probe(self):
+        def probe(self, on_call):
             calls.append("probe")
             return {"ok": True}
 
-        def describe_board(self, image_path, prompt):
+        def describe_board(self, image_path, prompt, on_call):
             calls.append("describe_board")
             return {"summary": "misty harbour"}
 
-        def style_bible_hints(self, image_path, base_bible):
+        def style_bible_hints(self, image_path, base_bible, on_call):
             calls.append("style_bible_hints")
             return {}
 
@@ -181,6 +181,58 @@ def test_claude_helper_never_reached_by_local_only_or_offline_projects(tmp_path,
         assert lock_style(localOnly=True) == []
         monkeypatch.setenv("SPRITEN_OFFLINE", "1")
         assert lock_style() == []
+    finally:
+        svc.stop()
+
+
+def test_claude_calls_reach_usage_ledger_and_audit_log(tmp_path, monkeypatch):
+    import httpx
+
+    replies = [
+        httpx.Response(200, json={"content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 8, "output_tokens": 1}}),
+        httpx.Response(200, json={"content": [{"type": "text", "text": '{"summary": "misty harbour"}'}], "usage": {"input_tokens": 900, "output_tokens": 30}}),
+        httpx.Response(529, json={"error": {"type": "overloaded_error"}}),
+    ]
+
+    def fake_post(url, **_kw):
+        reply = replies.pop(0)
+        reply.request = httpx.Request("POST", url)
+        return reply
+
+    monkeypatch.setattr("spriten.engines.claude_api.httpx.post", fake_post)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
+    monkeypatch.delenv("SPRITEN_CLAUDE_MODEL", raising=False)
+    _cfg, _db, _store, svc = _svc(tmp_path, codex=StubEngine(), local=LocalStubEngine())
+    svc.config = replace(
+        svc.config,
+        engines=replace(svc.config.engines, allow_metered=True),
+        claude=ClaudeConfig(model="claude-test"),
+    )
+    svc.start()
+    try:
+        pid = _new_project(svc, engine="local-mlx")["id"]
+        batch = svc.preview_project_style(pid, {"description": "misty harbour at dawn", "count": 1})
+        done = _wait(
+            lambda: svc.get_project_style_previews(pid, batch["batchId"]),
+            lambda r: r["boards"] and r["boards"][0]["status"] in ("completed", "failed"),
+        )
+        assert done["boards"][0]["summary"] == "misty harbour"
+        # The third reply is an error: the style still locks from the built-in template.
+        style = svc.set_project_style(pid, {"previewId": done["boards"][0]["id"]})
+        assert style["status"] == "completed"
+        assert replies == []
+
+        claude = svc.get_usage()["byEngine"]["claude-api"]
+        assert claude["runs"] == claude["meteredRuns"] == 2  # a failed call is not billed
+        assert claude["images"] == 0 and claude["tokens"] == 9 + 930
+
+        audit = svc.get_audit_log(pid)
+        assert audit["summary"]["remoteEngineCalls"] == 3
+        calls = [e["detail"] for e in reversed(audit["events"]) if e["engine"] == "claude-api"]
+        assert [c["role"] for c in calls] == ["claude_check", "board_summary", "style_hints"]
+        assert all(c["remote"] and c["networkUsed"] for c in calls)
+        assert "529" in calls[2]["error"] and "error" not in calls[1]
     finally:
         svc.stop()
 
@@ -447,7 +499,7 @@ def test_matte_birefnet_fallback_and_real(tmp_path):
     assert out.background_fraction > 0.3
 
     # Real cached BiRefNet_lite (if present on this machine).
-    real_models = Path("/Volumes/Thunder/AI/Spriten/models")
+    real_models = Path(__file__).resolve().parents[1] / "models"
     status = matte_pipe.configure_matte("birefnet", real_models, LocalConfig(matte_backend="birefnet"))
     try:
         if status["available"]["birefnet"]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -9,8 +10,10 @@ if str(ROOT) not in sys.path:
 
 from PIL import Image  # noqa: E402
 
-from spriten.engines.base import EngineError  # noqa: E402
+from spriten.config import CodexConfig  # noqa: E402
+from spriten.engines.base import EngineError, ImageRequest  # noqa: E402
 from spriten.engines.codex_cli import (  # noqa: E402
+    CodexCliEngine,
     build_command,
     build_prompt,
     find_generated_image,
@@ -138,6 +141,25 @@ def test_find_generated_image_skips_empty_placeholder(tmp_path):
     sdir.mkdir(parents=True)
     sess_png = _save_png(sdir / "exec-9.png")
     assert find_generated_image(workdir, "raw.png", "sessXYZ", generated, 0.0) == sess_png
+
+
+def test_generate_does_not_wait_for_the_daemons_stdin(tmp_path):
+    """Run as a service, the daemon's stdin is a pipe that never closes."""
+    art = _save_png(tmp_path / "art.png")
+    fake = tmp_path / "codex"
+    fake.write_text(f'#!/bin/sh\ncat > /dev/null\ncp "{art}" raw.png\n')
+    fake.chmod(0o755)
+    engine = CodexCliEngine(CodexConfig(binary=str(fake), timeout_s=5), generated_root=tmp_path / "none")
+    read_end, write_end = os.pipe()
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        raw = engine.generate(ImageRequest(prompt="x", out_dir=tmp_path / "out"))
+    finally:
+        os.dup2(saved, 0)
+        for fd in (read_end, write_end, saved):
+            os.close(fd)
+    assert raw.path.is_file()
 
 
 def test_find_generated_image_skips_non_png(tmp_path):

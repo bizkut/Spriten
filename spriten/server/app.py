@@ -269,9 +269,38 @@ def create_app(
     def list_vfx(request: Request, projectId: str | None = None) -> dict[str, Any]:
         return svc(request).list_vfx(projectId)
 
+    @app.post("/v1/vfx/ai", status_code=202)
+    def create_ai_vfx(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).create_ai_vfx(payload)
+
+    @app.post("/v1/vfx/elements", status_code=202)
+    def create_vfx_elements(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).create_vfx_elements(payload)
+
+    @app.get("/v1/vfx/elements")
+    def list_vfx_elements(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_vfx_elements(projectId)
+
+    @app.get("/v1/vfx/elements/{pack_id}")
+    def get_vfx_elements(request: Request, pack_id: str) -> dict[str, Any]:
+        return svc(request).get_vfx_elements(pack_id)
+
     @app.get("/v1/vfx/{vfx_id}")
     def get_vfx(request: Request, vfx_id: str) -> dict[str, Any]:
         return svc(request).get_vfx(vfx_id)
+
+    # -- parallax backgrounds --------------------------------------------
+    @app.post("/v1/parallax", status_code=202)
+    def create_parallax(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).create_parallax(payload)
+
+    @app.get("/v1/parallax")
+    def list_parallax(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_parallax(projectId)
+
+    @app.get("/v1/parallax/{parallax_id}")
+    def get_parallax(request: Request, parallax_id: str) -> dict[str, Any]:
+        return svc(request).get_parallax(parallax_id)
 
     # -- music (Phase 3) -------------------------------------------------
     @app.post("/v1/music", status_code=202)

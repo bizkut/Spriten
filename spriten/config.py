@@ -4,10 +4,11 @@ import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 DEFAULT_CONFIG_NAME = "spriten.toml"
-DEFAULT_DATA_DIR = Path("/Volumes/Thunder/AI/Spriten/var")
-DEFAULT_MODELS_DIR = Path("/Volumes/Thunder/AI/Spriten/models")
+DEFAULT_DATA_DIR = Path("var")
+DEFAULT_MODELS_DIR = Path("models")
 
 
 class ConfigError(RuntimeError):
@@ -105,21 +106,36 @@ def find_config(explicit: str | os.PathLike[str] | None = None) -> Path:
     return cwd / DEFAULT_CONFIG_NAME
 
 
-def _path(value: object, default: Path) -> Path:
-    if value is None:
-        return default
-    return Path(str(value)).expanduser()
+def _path(value: object, default: Path, base: Path) -> Path:
+    """Resolve a configured path; relative paths start at the config file's folder."""
+    return (base / Path(str(value or default)).expanduser()).resolve()
+
+
+def _read_toml(p: Path) -> dict[str, Any]:
+    try:
+        with p.open("rb") as fh:
+            return tomllib.load(fh)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"invalid TOML in {p}: {exc}") from exc
+
+
+def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, value in override.items():
+        old = out.get(key)
+        out[key] = _merge(old, value) if isinstance(old, dict) and isinstance(value, dict) else value
+    return out
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     p = find_config(path)
     if not p.exists():
         raise ConfigError(f"config not found: {p} (set SPRITEN_CONFIG or run from the repo root)")
-    try:
-        with p.open("rb") as fh:
-            raw = tomllib.load(fh)
-    except tomllib.TOMLDecodeError as exc:
-        raise ConfigError(f"invalid TOML in {p}: {exc}") from exc
+    raw = _read_toml(p)
+    # Personal settings next to the shared file, e.g. spriten.local.toml.
+    personal = p.with_name(f"{p.stem}.local{p.suffix}")
+    if personal.is_file():
+        raw = _merge(raw, _read_toml(personal))
 
     srv_raw = raw.get("server", {}) or {}
     sd = ServerConfig()
@@ -175,8 +191,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     )
     return Config(
         port=int(os.environ.get("SPRITEN_PORT", raw.get("port", Config.port))),
-        data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR),
-        models_dir=_path(raw.get("models_dir"), DEFAULT_MODELS_DIR),
+        data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR, p.resolve().parent),
+        models_dir=_path(raw.get("models_dir"), DEFAULT_MODELS_DIR, p.resolve().parent),
         server=server,
         engines=engines,
         codex=codex,

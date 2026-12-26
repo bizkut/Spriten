@@ -1,4 +1,4 @@
-"""Procedural VFX generation: frames, sheet, WebM alpha, ZIP and Godot billboard scene."""
+"""VFX rendering and packaging: frames, sheet, WebM alpha, ZIP and Godot billboard scene."""
 
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ from typing import Any
 from PIL import Image
 
 from ..pipeline import vfx as vfx_pipe
+from ..pipeline import vfx_elements as elements_pipe
+from ..pipeline import vfx_sheet as sheet_pipe
+from ..pipeline.exports.godot import spriteframes_tres
 from . import validation as v
 from .db import utcnow
 from .errors import APIError
@@ -56,6 +59,8 @@ class VfxMixin:
             "vfxId": row["id"],
             "id": row["id"],
             "projectId": row["project_id"],
+            "elementPackId": row["element_pack_id"],
+            **(self._job_state(row["generation_id"]) if row["generation_id"] else {"status": "succeeded"}),
             "preset": row["preset"],
             "family": meta.get("family"),
             "description": meta.get("description"),
@@ -145,15 +150,24 @@ class VfxMixin:
             "webm": {"codec": "vp9", "pixFmt": "yuva420p"},
             "loopSupported": True,
             "alphaSupported": True,
-            "aiVfx": False,
+            "aiVfx": True,
+            "aiFrameCounts": list(sheet_pipe.GRIDS),
+            "elements": list(elements_pipe.ELEMENTS),
             "styleLock": "project palette tints preset colors when projectId is given",
-            "engine": "procedural (no model, deterministic)",
+            "engine": "create_vfx renders without a model; create_ai_vfx and create_vfx_elements use the project's image engine",
         }
 
     def create_vfx(self, payload: Any) -> dict[str, Any]:
         p = v.require_payload(payload)
         preset = v.get_choice(p, "preset", vfx_pipe.PRESET_NAMES, required=True)
         project_id = v.get_str(p, "projectId", max_len=64, required=False)
+        pack_id = v.get_str(p, "elementPackId", max_len=64)
+        elements: dict[str, Image.Image] = {}
+        if pack_id:
+            pack, elements = self._load_elements(pack_id)
+            if project_id and project_id != pack["project_id"]:
+                raise v.invalid("elementPackId", "belongs to another project")
+            project_id = pack["project_id"]
         project = None
         if project_id:
             project = self._project_row(project_id)
@@ -189,20 +203,74 @@ class VfxMixin:
         if not colors:
             colors = ["#FFFFFF", "#FFD25A", "#EF7D57"]
 
-        rendered = vfx_pipe.render_frames(
-            preset,
-            size=size,
-            frame_count=frame_count,
-            fps=fps,
-            loop=loop,
-            seed=seed,
-            colors=colors,
-        )
-        frames: list[Image.Image] = rendered["frames"]
-        meta = rendered["meta"]
-        metrics = vfx_pipe.smoke_metrics(frames)
+        if elements:
+            project_palette = json.loads(project["palette_json"]) if project["palette_json"] else None
+            rendered = elements_pipe.render_element_frames(
+                preset,
+                elements,
+                size=size,
+                frame_count=frame_count,
+                loop=loop,
+                seed=seed,
+                palette=explicit_colors or project_palette,
+                hard=project["art_style"] == "pixel_art",
+            )
+            colors = rendered["palette"]
+            style_locked = project_palette is not None and not explicit_colors
+            meta = {
+                "preset": preset,
+                "family": vfx_pipe.PRESETS[preset]["family"],
+                "description": vfx_pipe.PRESETS[preset]["desc"],
+                "seed": seed,
+                "colors": colors,
+                "elementPackId": pack_id,
+                "elementsUsed": rendered["elementsUsed"],
+                "engine": "element pack",
+            }
+        else:
+            rendered = vfx_pipe.render_frames(
+                preset,
+                size=size,
+                frame_count=frame_count,
+                fps=fps,
+                loop=loop,
+                seed=seed,
+                colors=colors,
+            )
+            meta = {**rendered["meta"], "engine": "procedural"}
 
         vfx_id = "vfx_" + uuid.uuid4().hex[:12]
+        meta = self._package_vfx(
+            vfx_id,
+            project_id,
+            title=preset,
+            frames=rendered["frames"],
+            fps=fps,
+            loop=loop,
+            meta={**meta, "styleLocked": style_locked},
+        )
+        self.db.execute(
+            "INSERT INTO vfx (id, project_id, preset, size, frame_count, fps, loop, seed, "
+            "element_pack_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (vfx_id, project_id, preset, size, frame_count, fps, 1 if loop else 0, seed, pack_id, utcnow()),
+        )
+        self._save_vfx(vfx_id, meta)
+        return self.get_vfx(vfx_id)
+
+    def _package_vfx(
+        self,
+        vfx_id: str,
+        project_id: str | None,
+        *,
+        title: str,
+        frames: list[Image.Image],
+        fps: int,
+        loop: bool,
+        meta: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Write every output file of an effect; returns `meta` plus the file paths."""
+        size, frame_count = frames[0].width, len(frames)
+        metrics = vfx_pipe.smoke_metrics(frames)
         workdir = self.store.vfx_dir(project_id, vfx_id)
         frames_dir = workdir / "frames"
         frames_dir.mkdir(parents=True, exist_ok=True)
@@ -275,8 +343,6 @@ class VfxMixin:
         godot_dir.mkdir(parents=True, exist_ok=True)
         gsheet = godot_dir / "effect_sheet.png"
         shutil.copyfile(sheet_path, gsheet)
-        from ..pipeline.exports.godot import spriteframes_tres
-
         frames_rects = [{"x": i * size, "y": 0, "w": size, "h": size} for i in range(frame_count)]
         tres = spriteframes_tres(
             [{"name": "default", "sheetFile": "effect_sheet.png", "fps": fps, "loop": bool(loop), "frames": frames_rects}],
@@ -304,7 +370,10 @@ class VfxMixin:
             **meta,
             "vfxId": vfx_id,
             "projectId": project_id,
-            "styleLocked": style_locked,
+            "size": size,
+            "frameCount": frame_count,
+            "fps": fps,
+            "loop": bool(loop),
             "frames": frame_rels,
             "sheet": self.store.rel(sheet_path),
             "webm": self.store.rel(webm_path) if webm_path else None,
@@ -315,13 +384,12 @@ class VfxMixin:
                 "effect_sheet.png": self.store.rel(gsheet),
             },
             "metrics": metrics,
-            "engine": "procedural",
             "createdAt": utcnow(),
         }
         effect_json_path.write_text(json.dumps(full_meta, indent=2), encoding="utf-8")
         readme_path = workdir / "README.md"
         readme_path.write_text(
-            f"# VFX: {preset}\n\n"
+            f"# VFX: {title}\n\n"
             f"- `frames/frame-*.png` — {frame_count} transparent RGBA frames ({size}x{size}).\n"
             f"- `sheet.png` — horizontal strip of all frames.\n"
             f"- `preview.webm` — VP9 with alpha (yuva420p), {fps} fps, loop={loop}.\n"
@@ -356,32 +424,24 @@ class VfxMixin:
         ):
             self.store.register_file(self.db, pth)
 
-        full_meta["webm"] = self.store.rel(webm_path) if webm_path else None
         full_meta["zip"] = self.store.rel(zip_path)
-        now = utcnow()
+        return full_meta
+
+    def _save_vfx(self, vfx_id: str, meta: dict[str, Any]) -> None:
+        """Attach the files written by `_package_vfx` to the effect's row."""
         self.db.execute(
-            "INSERT INTO vfx (id, project_id, preset, size, frame_count, fps, loop, seed, palette_json, "
-            "sheet_path, webm_path, zip_path, frames_json, meta_json, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "UPDATE vfx SET palette_json=?, sheet_path=?, webm_path=?, zip_path=?, frames_json=?, "
+            "meta_json=? WHERE id=?",
             (
+                json.dumps(meta["colors"]),
+                meta["sheet"],
+                meta["webm"],
+                meta["zip"],
+                json.dumps(meta["frames"]),
+                json.dumps(meta),
                 vfx_id,
-                project_id,
-                preset,
-                size,
-                frame_count,
-                fps,
-                1 if loop else 0,
-                seed,
-                json.dumps(colors),
-                self.store.rel(sheet_path),
-                self.store.rel(webm_path) if webm_path else None,
-                self.store.rel(zip_path),
-                json.dumps(frame_rels),
-                json.dumps(full_meta),
-                now,
             ),
         )
-        return self._vfx_dict(self.db.query_one("SELECT * FROM vfx WHERE id=?", (vfx_id,)))
 
     def get_vfx(self, vfx_id: str) -> dict[str, Any]:
         row = self.db.query_one("SELECT * FROM vfx WHERE id=?", (vfx_id,))
@@ -409,8 +469,11 @@ class VfxMixin:
                     "vfxId": row["id"],
                     "id": row["id"],
                     "projectId": row["project_id"],
+                    "elementPackId": row["element_pack_id"],
+                    "status": self._job_state(row["generation_id"])["status"] if row["generation_id"] else "succeeded",
                     "preset": row["preset"],
                     "family": meta.get("family"),
+                    "description": meta.get("description"),
                     "size": int(row["size"]),
                     "frameCount": int(row["frame_count"]),
                     "fps": int(row["fps"]),

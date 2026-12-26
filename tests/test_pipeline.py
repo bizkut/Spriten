@@ -24,6 +24,20 @@ def make_raw(path):
     return path
 
 
+def test_derived_palette_keeps_small_accents_in_dark_scenes():
+    rng = np.random.default_rng(0)
+    night = rng.integers(0, 28, (9_800, 3))  # thousands of near-identical blacks
+    lamp = rng.integers(-6, 7, (120, 3)) + (240, 170, 50)
+    cloak = rng.integers(-6, 7, (80, 3)) + (180, 40, 50)
+    pixels = np.concatenate([night, lamp, cloak]).astype(np.uint8)
+    pal = np.array(derive_palette(pixels, 16), dtype=int)
+    assert len(pal) <= 16 and pal[0].max() < 28
+    for accent in ((240, 170, 50), (180, 40, 50)):
+        assert np.abs(pal - accent).max(axis=1).min() <= 8, accent
+    assert {tuple(c) for c in pal} <= {tuple(int(v) for v in p) for p in pixels}
+    assert derive_palette(pixels[::-1], 16) == derive_palette(pixels, 16)
+
+
 def test_postprocess_sprite_grid_palette_alpha_anchor(tmp_path):
     raw = make_raw(tmp_path / "raw.png")
     res = postprocess_sprite(

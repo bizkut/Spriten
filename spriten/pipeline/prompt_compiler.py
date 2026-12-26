@@ -100,6 +100,103 @@ def compile_tile_prompt(
     return ". ".join(parts) + "."
 
 
+def _effect_style(art_style: str) -> str:
+    return ART_STYLE_HINTS[art_style].replace("game sprite", "game visual effect")
+
+
+def _palette_note(palette: list[str] | None) -> list[str]:
+    if not palette:
+        return []
+    return [
+        "limited color palette, of which only the few colors that naturally suit the subject are used: "
+        + ", ".join(palette)
+    ]
+
+
+def compile_element_prompt(
+    description: str,
+    *,
+    theme: str | None,
+    background: str,
+    art_style: str,
+    palette: list[str] | None = None,
+    style_block: str | None = None,
+) -> str:
+    """Prompt for one reusable effect element on a chroma key background."""
+    parts = [f"Style lock: {style_block}"] if style_block else []
+    parts += [
+        _effect_style(art_style),
+        f"exactly {description}",
+        *([f"theme: {theme.strip()}"] if theme else []),
+        "large, centered, simple bold readable shape, nothing else in the image",
+        background,
+        "no text, no border, no watermark",
+        *_palette_note(palette),
+    ]
+    return ". ".join(parts) + "."
+
+
+def compile_effect_sheet_prompt(
+    subject: str,
+    *,
+    rows: int,
+    cols: int,
+    loop: bool,
+    background: str,
+    art_style: str,
+    palette: list[str] | None = None,
+    style_block: str | None = None,
+) -> str:
+    """Prompt for one sheet that holds every frame of an animated effect."""
+    timing = (
+        "the motion is a seamless loop: the last frame leads straight back into the first frame"
+        if loop
+        else "the effect starts small, reaches its peak around the middle and has almost faded in the last frame"
+    )
+    parts = [f"Style lock: {style_block}"] if style_block else []
+    parts += [
+        _effect_style(art_style),
+        f"animation sprite sheet of one visual effect: {subject.strip()}",
+        f"exactly {rows * cols} consecutive frames in an even grid of {rows} rows and {cols} columns, "
+        "read left to right, then top to bottom",
+        "each frame is centered on the same point of its cell at the same scale, stays well inside its cell "
+        "and is clearly separated from the other frames",
+        timing,
+        background,
+        "no characters, no text, no numbers, no grid lines, no borders",
+        *_palette_note(palette),
+    ]
+    return ". ".join(parts) + "."
+
+
+def compile_parallax_prompt(
+    scene: str,
+    *,
+    layer: str,
+    background: str | None,
+    art_style: str,
+    palette: list[str] | None = None,
+    style_block: str | None = None,
+) -> str:
+    """Prompt for one layer of a side-scrolling parallax background."""
+    parts = [f"Style lock: {style_block}"] if style_block else []
+    parts += [
+        ART_STYLE_HINTS[art_style].replace("game sprite", "side-scrolling game background"),
+        "wide landscape image, one single layer of a parallax background",
+        f"scene: {scene.strip()}",
+        f"this layer shows {layer}",
+    ]
+    if background is None:
+        parts.append("the artwork fills the whole image")
+    else:
+        parts += [
+            "the scenery runs unbroken from the left edge to the right edge and touches the bottom edge",
+            f"everything above the scenery is a {background}",
+        ]
+    parts += ["straight side view, no characters, no text, no border, no frame", *_palette_note(palette)]
+    return ". ".join(parts) + "."
+
+
 def compile_pack_prompt(
     subject: str,
     *,

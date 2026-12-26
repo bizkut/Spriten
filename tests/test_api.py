@@ -58,6 +58,7 @@ def test_http_flow_and_validation(tmp_path):
         )
         assert created.status_code == 201, created.text
         project = created.json()
+        assert project["name"] == "HTTP Game"
         assert project["id"].startswith("prj_")
 
         listed = client.get("/v1/projects").json()["projects"]

@@ -84,7 +84,11 @@ def _nearest_indices(pixels_lab: np.ndarray, palette_lab: np.ndarray, chunk: int
 
 
 def derive_palette(pixels_rgb: np.ndarray, max_colors: int = 16) -> list[tuple[int, int, int]]:
-    """Deterministic palette extraction (frequency order + fixed k-means in OKLab)."""
+    """Deterministic palette extraction (k-means in OKLab, most common color first).
+
+    Clusters start far apart and common colors count by their square root, so a large
+    dark area takes a few shades and small accents (a lamp, a red cloak) keep theirs.
+    """
     pixels = np.asarray(pixels_rgb, dtype=np.uint8).reshape(-1, 3)
     if pixels.shape[0] == 0:
         return []
@@ -96,17 +100,22 @@ def derive_palette(pixels_rgb: np.ndarray, max_colors: int = 16) -> list[tuple[i
         return [tuple(int(v) for v in uniq[i]) for i in order]
 
     k = max(1, int(max_colors))
-    pix_lab = rgb_to_oklab(pixels)
     uniq_lab = rgb_to_oklab(uniq)
-    centers = uniq_lab[order[:k]].copy()
+    weights = np.sqrt(counts)
+    seeds = [order[0]]
+    dist = ((uniq_lab - uniq_lab[seeds[0]]) ** 2).sum(axis=1)
+    while len(seeds) < k:
+        seeds.append(int(np.argmax(dist * weights)))
+        dist = np.minimum(dist, ((uniq_lab - uniq_lab[seeds[-1]]) ** 2).sum(axis=1))
+    centers = uniq_lab[seeds].copy()
 
     for _ in range(12):
-        labels = _nearest_indices(pix_lab, centers)
+        labels = _nearest_indices(uniq_lab, centers)
         new_centers = centers.copy()
         for j in range(k):
             sel = labels == j
             if sel.any():
-                new_centers[j] = pix_lab[sel].mean(axis=0)
+                new_centers[j] = np.average(uniq_lab[sel], axis=0, weights=weights[sel])
         if np.allclose(new_centers, centers, atol=1e-6):
             centers = new_centers
             break

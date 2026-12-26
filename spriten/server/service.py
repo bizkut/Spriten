@@ -31,7 +31,9 @@ from ..pipeline.matte import configure_matte, remove_background as matte_remove_
 from ..pipeline.prompt_compiler import compile_pack_prompt, compile_sprite_prompt
 from ..pipeline.sprite import SpritePostOptions, postprocess_rgba, postprocess_sprite
 from . import validation as v
+from .ai_vfx_api import AiVfxMixin
 from .animation_api import AnimationMixin
+from .asset_jobs import AssetJobMixin
 from .db import Database, utcnow
 from .errors import APIError, api_error_from_engine
 from .export_api import ExportMixin
@@ -39,6 +41,7 @@ from .jobs import JobQueue
 from .local_api import LocalMixin
 from .map_api import MapMixin
 from .music_api import MusicMixin
+from .parallax_api import ParallaxMixin
 from .store import Store
 from .style_api import StyleMixin
 from .tile_api import TileMixin
@@ -47,7 +50,19 @@ from .vfx_api import VfxMixin
 _SINCE_RE = re.compile(r"^(\d+)([smhd])$")
 
 
-class Service(LocalMixin, StyleMixin, AnimationMixin, ExportMixin, TileMixin, MapMixin, VfxMixin, MusicMixin):
+class Service(
+    LocalMixin,
+    StyleMixin,
+    AnimationMixin,
+    ExportMixin,
+    TileMixin,
+    MapMixin,
+    VfxMixin,
+    AiVfxMixin,
+    ParallaxMixin,
+    MusicMixin,
+    AssetJobMixin,
+):
     def __init__(
         self,
         config: Config,
@@ -292,17 +307,17 @@ class Service(LocalMixin, StyleMixin, AnimationMixin, ExportMixin, TileMixin, Ma
         else:
             chosen = None
             errors: list[dict[str, str]] = []
-            for name in allowed:
+            for candidate in allowed:
                 try:
-                    eng = self._engine(name)
+                    eng = self._engine(candidate)
                 except Exception as exc:
-                    errors.append({"engine": name, "error": str(exc)})
+                    errors.append({"engine": candidate, "error": str(exc)})
                     continue
-                health = self._engine_health(name, eng)
+                health = self._engine_health(candidate, eng)
                 if health.get("ok"):
-                    chosen = name
+                    chosen = candidate
                     break
-                errors.append({"engine": name, "error": str(health.get("error") or health.get("code") or "health check failed")})
+                errors.append({"engine": candidate, "error": str(health.get("error") or health.get("code") or "health check failed")})
             if chosen is None:
                 raise APIError(
                     "ENGINE_UNAVAILABLE",
@@ -537,40 +552,67 @@ class Service(LocalMixin, StyleMixin, AnimationMixin, ExportMixin, TileMixin, Ma
     def _record_usage(
         self, project_id: str, gid: str | None, raw: RawImage, index: int, *, role: str = "image"
     ) -> None:
-        metered = 1 if raw.engine in ("claude-api",) else 0
-        self.db.execute(
-            "INSERT INTO usage_events (ts, engine, model, role, project_id, generation_id, images, "
-            "tokens, duration_ms, metered, cost_estimate, meta_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                utcnow(),
-                raw.engine,
-                raw.model,
-                role,
-                project_id,
-                gid,
-                1,
-                raw.tokens,
-                int(round(raw.duration_s * 1000)),
-                metered,
-                None,
-                json.dumps({"variantIndex": index}),
-            ),
-        )
-        meta = raw.engine_meta or {}
-        self._audit(
-            "engine_call",
+        self._record_engine_call(
             project_id,
-            raw.engine,
-            {
-                "role": role,
-                "model": raw.model,
-                "remote": raw.engine in self.config.engines.remote_engines,
-                "offline": self._offline_mode(),
-                "networkUsed": bool(meta.get("networkUsed", False)),
-                "durationMs": int(round(raw.duration_s * 1000)),
-                "engineIndex": index,
-            },
+            gid,
+            engine=raw.engine,
+            model=raw.model,
+            role=role,
+            images=1,
+            tokens=raw.tokens,
+            duration_ms=int(round(raw.duration_s * 1000)),
+            index=index,
+            network_used=bool((raw.engine_meta or {}).get("networkUsed", False)),
         )
+
+    def _record_engine_call(
+        self,
+        project_id: str,
+        gid: str | None,
+        *,
+        engine: str,
+        model: str,
+        role: str,
+        images: int,
+        tokens: int | None,
+        duration_ms: int,
+        index: int = 0,
+        network_used: bool = False,
+        error: str | None = None,
+    ) -> None:
+        """Write one engine call to the usage ledger (unless it failed) and the audit log."""
+        if error is None:
+            self.db.execute(
+                "INSERT INTO usage_events (ts, engine, model, role, project_id, generation_id, images, "
+                "tokens, duration_ms, metered, cost_estimate, meta_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    utcnow(),
+                    engine,
+                    model,
+                    role,
+                    project_id,
+                    gid,
+                    images,
+                    tokens,
+                    duration_ms,
+                    1 if engine == "claude-api" else 0,
+                    None,
+                    json.dumps({"variantIndex": index}),
+                ),
+            )
+        remote = engine in self.config.engines.remote_engines
+        detail: dict[str, Any] = {
+            "role": role,
+            "model": model,
+            "remote": remote,
+            "offline": self._offline_mode(),
+            "networkUsed": remote or network_used,
+            "durationMs": duration_ms,
+            "engineIndex": index,
+        }
+        if error is not None:
+            detail["error"] = error
+        self._audit("engine_call", project_id, engine, detail)
 
     def _style_prompt_block(self, project_id: str) -> str | None:
         row = self.db.query_one(
@@ -593,6 +635,12 @@ class Service(LocalMixin, StyleMixin, AnimationMixin, ExportMixin, TileMixin, Ma
             self._process_animation_job(gid)
         elif row["kind"] == "music":
             self._process_music_job(gid)
+        elif row["kind"] == "vfx_elements":
+            self._process_vfx_elements_job(gid)
+        elif row["kind"] == "ai_vfx":
+            self._process_ai_vfx_job(gid)
+        elif row["kind"] == "parallax":
+            self._process_parallax_job(gid)
         else:
             self._process_sprite_job(gid)
 

@@ -1,6 +1,6 @@
 ---
 name: spriten-local
-description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural VFX, procedural music loops, local MLX (Z-Image Turbo + pixel LoRA, offline/localOnly, BiRefNet matte), and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
+description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural and AI-drawn VFX, parallax backgrounds, procedural music loops, local MLX (Z-Image Turbo + pixel LoRA, offline/localOnly, BiRefNet matte), and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
 ---
 
 # Spriten local (Phase 4)
@@ -8,9 +8,9 @@ description: "Generate style-locked game assets through the local Spriten MCP se
 Local replacement for the Sprixen MCP workflow. No credits: every job runs on the
 configured engine and usage is recorded per engine (`get_status`, `get_usage`).
 
-- Server: MCP stdio `spriten-local` → daemon at the `port` in `spriten.toml` (`http://127.0.0.1:8788`).
+- Server: MCP stdio `spriten-local` → daemon on the `port` from `spriten.toml` / `spriten.local.toml` (default 8787).
 - If tools return `DEPENDENCY_UNAVAILABLE`, start the daemon:
-  `cd /Volumes/Thunder/AI/Spriten && uv run spriten serve`.
+  `uv run spriten serve` in the Spriten folder.
 - Generic bridge: `list_api_operations` → `describe_api_operation` → `call_api`
   covers every REST endpoint (including ones not listed as shortcuts).
 - Later-phase params (`chainAnimation`/`chainAnimations`, animation `quality: premium`)
@@ -219,11 +219,11 @@ defaults to built-in style materials or the newest compatible custom pack).
     + `map.json` + `README.md`. Run `godot --headless --path <proj> --import`
     before loading.
 
-## Step 7 — VFX (procedural, no model)
+## Step 7 — VFX
 
 - `list_vfx_presets()` → 43 presets (`flame`, `ember`, `smoke`, `spark`, `leaf`,
   `rune`, `dust`, `splash`, `explosion`, `portal`, ...); `get_vfx_capabilities()`
-  lists families, limits, WebM alpha, Godot billboard, `aiVfx=false`.
+  lists families, limits, WebM alpha, Godot billboard, element names, AI frame counts.
 - `create_vfx(preset, projectId?, size=32..256, frameCount=2..64, fps=4..60,
   loop?, seed?, colors?)` — deterministic RGBA PNG frames, horizontal `sheet.png`,
   `preview.webm` (VP9 with alpha: `yuva420p` → WebM `alpha_mode=1`), `effect.zip`,
@@ -231,8 +231,21 @@ defaults to built-in style materials or the newest compatible custom pack).
   `effect_billboard.tscn` AnimatedSprite3D with `billboard=1`).
   With `projectId`, preset colors are tinted to the project palette
   (`meta.styleLocked`).
-- `get_vfx(vfxId)` (inline sheet), `list_vfx(projectId?)`. AI-drawn VFX
-  (`create_ai_vfx`, elements) is Phase 5.
+- `get_vfx(vfxId)` (inline sheet, `status`), `list_vfx(projectId?)`.
+- `create_vfx_elements(projectId, elements?, prompt?, size?)` → `elementPackId`; one
+  image per element (`flame`, `smoke`, `shard`, `leaf`, `rune` by default, plus `spark`,
+  `droplet`). `prompt` is an optional theme. Poll `get_vfx_elements(elementPackId)`, then
+  call `create_vfx(preset, elementPackId=...)` as often as needed: no further images.
+- `create_ai_vfx(projectId, prompt, frameCount=4|6|8|9|12|16, loop?)` draws one complete
+  effect in one image; poll `get_vfx`. Use it for a unique effect, element packs for a
+  consistent set. On `INVALID_OUTPUT` retry with fewer frames. The local engine ignores
+  layout guides, so prefer element packs in `localOnly` projects.
+
+### Parallax backgrounds
+
+- `create_parallax(projectId, prompt, layers=2..5, size?)` draws one image per layer
+  (sky, far, mid, near, foreground). Poll `get_parallax(parallaxId)`: `layers` back to
+  front with `scroll` speeds and `seam.ok`, `preview`, `godotScene`, `zip`.
 
 ## Step 8 — music (explicit `procedural-synth` engine; no local LLM)
 
@@ -301,7 +314,7 @@ selectable) + pixel-art LoRA; no credits, no network once cached.
 - `DEPENDENCY_UNAVAILABLE`: daemon down — start `spriten serve`. On a job, inspect
   the existing job before resubmitting.
 - `FEATURE_DISABLED`: param belongs to a later phase (e.g. `chainAnimations`,
-  animation `quality: premium`, AI-drawn VFX).
+  animation `quality: premium`).
 - `INVALID_OUTPUT` / `ENGINE_ERROR`: engine returned unusable art; retry once,
   then report the error.
 
@@ -318,5 +331,4 @@ selectable) + pixel-art LoRA; no credits, no network once cached.
 ## Not yet available (Phase 5+)
 
 ACE-Step music (deferred; music uses explicit `procedural-synth`), local
-text/vision LLM (skipped per directive), AI-drawn VFX/elements, 3D/Character
-Studio.
+text/vision LLM (skipped per directive), 3D/Character Studio.

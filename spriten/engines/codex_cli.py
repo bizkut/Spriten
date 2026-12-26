@@ -326,6 +326,8 @@ class CodexCliEngine:
                     proc = subprocess.run(
                         cmd,
                         cwd=str(workdir),
+                        # codex reads a piped stdin to its end; a service's stdin never ends.
+                        stdin=subprocess.DEVNULL,
                         capture_output=True,
                         text=True,
                         timeout=self.cfg.timeout_s,

@@ -307,7 +307,42 @@ CREATE TABLE audit_events (
 CREATE INDEX idx_audit_ts ON audit_events(ts);
 """
 
-MIGRATIONS: list[tuple[int, str]] = [(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3), (4, MIGRATION_4)]
+MIGRATION_5 = """
+ALTER TABLE vfx ADD COLUMN generation_id TEXT REFERENCES generations(id) ON DELETE CASCADE;
+ALTER TABLE vfx ADD COLUMN element_pack_id TEXT;
+
+CREATE TABLE vfx_element_packs (
+  id TEXT PRIMARY KEY,
+  generation_id TEXT NOT NULL UNIQUE REFERENCES generations(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  prompt TEXT,
+  size INTEGER NOT NULL,
+  meta_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_vfx_element_packs_project ON vfx_element_packs(project_id, created_at);
+
+CREATE TABLE parallax (
+  id TEXT PRIMARY KEY,
+  generation_id TEXT NOT NULL UNIQUE REFERENCES generations(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  prompt TEXT NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  meta_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_parallax_project ON parallax(project_id, created_at);
+"""
+
+MIGRATIONS: list[tuple[int, str]] = [
+    (1, MIGRATION_1),
+    (2, MIGRATION_2),
+    (3, MIGRATION_3),
+    (4, MIGRATION_4),
+    (5, MIGRATION_5),
+]
 
 
 def utcnow() -> str:

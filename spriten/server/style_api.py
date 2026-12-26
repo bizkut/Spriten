@@ -57,7 +57,7 @@ class StyleMixin:
         return var
 
     def _palette_from_image(self, img: Image.Image, max_colors: int = 16) -> list[str]:
-        small = img.convert("RGB").resize((96, 54), Image.Resampling.BOX)
+        small = img.convert("RGB").resize((192, 108), Image.Resampling.BOX)
         pixels = np.asarray(small).reshape(-1, 3)
         pal = derive_palette(pixels, max_colors)
         hexes = [rgb_to_hex(c) for c in pal]
@@ -79,9 +79,25 @@ class StyleMixin:
             if not adapter.available():
                 self._claude_adapter = None
                 return None
-            probe = adapter.probe()
+            probe = adapter.probe(self._claude_recorder(project, "claude_check"))
             self._claude_adapter = adapter if probe.get("ok") else None
             return self._claude_adapter
+
+    def _claude_recorder(self, project: dict[str, Any], role: str):
+        def record(call: dict[str, Any]) -> None:
+            self._record_engine_call(
+                project["id"],
+                None,
+                engine="claude-api",
+                model=call["model"],
+                role=role,
+                images=0,
+                tokens=call["tokens"],
+                duration_ms=call["durationMs"],
+                error=call["error"],
+            )
+
+        return record
 
     def _save_reference_image(self, source: str | Path, dest: Path) -> Path:
         s = str(source)
@@ -187,6 +203,7 @@ class StyleMixin:
                     board_path,
                     "Describe this game art style board in one sentence (palette, lighting, materials). "
                     'Return ONLY JSON: {"summary": "..."}',
+                    self._claude_recorder(project, "board_summary"),
                 )
                 if isinstance(out.get("summary"), str) and out["summary"].strip():
                     return out["summary"].strip()[:300]
@@ -681,7 +698,9 @@ class StyleMixin:
         adapter = self._claude(project)
         if adapter is not None:
             try:
-                extra = adapter.style_bible_hints(ref_path, bible)
+                extra = adapter.style_bible_hints(
+                    ref_path, bible, self._claude_recorder(project, "style_hints")
+                )
                 for k in (
                     "shading",
                     "dither",
