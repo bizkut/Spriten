@@ -60,18 +60,18 @@ class ImagesApiEngine:
     def model(self) -> str:
         return self.settings.image_model
 
-    def _problem(self) -> str | None:
+    def _problem(self, model: str) -> str | None:
         if not self.config.engines.allow_metered:
             return "paid engine: set allow_metered = true under [engines]"
         if not self.config.api_key(self.provider):
             return f"no API key: set {self.provider} under [keys] in spriten.local.toml"
-        if not self.model.startswith(("gpt-image-", "seedream-") if self.opencode else "gpt-image-"):
-            return f"unsupported image model: {self.model}"
+        if not model.startswith(("gpt-image-", "seedream-") if self.opencode else "gpt-image-"):
+            return f"unsupported image model: {model}"
         return None
 
     def health(self) -> dict[str, Any]:
         """Local checks only; the key is tried when an image is made."""
-        problem = self._problem()
+        problem = self._problem(self.model)
         out: dict[str, Any] = {"engine": self.name, "ok": problem is None, "model": self.model, "metered": True}
         if problem:
             out["error"] = problem
@@ -85,7 +85,7 @@ class ImagesApiEngine:
         key = self.config.api_key(self.provider)
         headers = opencode_headers(prompt) if self.opencode else {"user-agent": f"spriten/{__version__}"}
         headers["authorization"] = f"Bearer {key}"
-        if model.startswith("seedream-"):
+        if self.opencode and model.startswith("seedream-"):
             body: dict[str, Any] = {
                 "model": model,
                 "prompt": prompt,
@@ -111,13 +111,13 @@ class ImagesApiEngine:
         return client.post(f"{base}/images/generations", headers=headers, json=fields)
 
     def generate(self, req: ImageRequest) -> RawImage:
-        problem = self._problem()
+        model = req.model or self.model
+        problem = self._problem(model)
         if problem:
             raise EngineError("ENGINE_UNAVAILABLE", f"{self.name}: {problem}")
         for ref in req.reference_images:
             if not Path(ref).is_file():
                 raise EngineError("VALIDATION_FAILED", f"reference image missing: {ref}")
-        model = req.model or self.model
         started = time.monotonic()
         try:
             with httpx.Client(timeout=_TIMEOUT_S) as client:

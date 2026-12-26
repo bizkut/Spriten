@@ -237,6 +237,31 @@ def test_openai_images_use_edits_for_references(tmp_path, api_calls):
         assert exc.value.code == "INVALID_OUTPUT"
 
 
+def test_a_model_override_never_sends_a_key_to_another_provider(tmp_path, api_calls):
+    with TestClient(create_app(_paid_config(tmp_path), engines={"codex-cli": ArtStub()})) as client:
+        def run(engine, model):
+            api_calls.calls.clear()
+            pid = _project(client, engine=engine)
+            body = {"projectId": pid, "prompt": "chest", "model": model}
+            gid = client.post("/v1/generations", json=body).json()["generationId"]
+            return _poll(client, f"/v1/generations/{gid}")
+
+        for engine, model in (
+            ("openai-api", "seedream-5.5"),
+            ("openai-api", "gpt-6.1-terra"),
+            ("opencode-api", "grok-imagine-image-2.0"),
+        ):
+            gen = run(engine, model)
+            assert gen["status"] == "failed" and model in gen["error"]["message"], gen
+            assert api_calls.calls == [], (engine, model)
+        for engine, model, host, key in (
+            ("openai-api", "gpt-image-2.5-flare", "api.openai.com", "sk-openai-secret"),
+            ("opencode-api", "gpt-image-2.5-sunburst", "opencode.ai", "oc-opencode-secret"),
+        ):
+            assert run(engine, model)["status"] == "succeeded"
+            assert [(c.url.host, c.headers["authorization"]) for c in api_calls.calls] == [(host, f"Bearer {key}")]
+
+
 def test_paid_image_engines_never_run_unasked(tmp_path, api_calls):
     class Down(ArtStub):
         def health(self):
