@@ -237,6 +237,38 @@ def test_claude_calls_reach_usage_ledger_and_audit_log(tmp_path, monkeypatch):
         svc.stop()
 
 
+def test_malformed_claude_key_never_reaches_the_audit_log(tmp_path, monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    # A real local server, so the HTTP library itself rejects the header value.
+    server = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(
+        "spriten.engines.claude_api.ClaudeApiEngine.endpoint", f"http://127.0.0.1:{server.server_port}/"
+    )
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-secret-key\n")
+    monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
+    monkeypatch.delenv("SPRITEN_CLAUDE_MODEL", raising=False)
+    _cfg, _db, _store, svc = _svc(tmp_path, codex=StubEngine(), local=LocalStubEngine())
+    svc.config = replace(
+        svc.config,
+        engines=replace(svc.config.engines, allow_metered=True),
+        claude=ClaudeConfig(model="claude-test"),
+    )
+    try:
+        pid = _new_project(svc, engine="local-mlx")["id"]
+        assert svc._claude(svc._project_row(pid)) is None
+        audit = svc.get_audit_log(pid)
+        errors = [e["detail"]["error"] for e in audit["events"] if e["engine"] == "claude-api"]
+        assert errors == ["LocalProtocolError"]
+        assert "fake-secret-key" not in json.dumps(audit)
+    finally:
+        server.shutdown()
+        server.server_close()
+        svc.stop()
+
+
 def test_router_localonly_offline_and_fallback(tmp_path, monkeypatch):
     monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
     # 1. codex unhealthy + local healthy: default create picks local; explicit pin falls back.

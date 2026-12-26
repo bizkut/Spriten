@@ -20,6 +20,13 @@ _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 OnCall = Callable[[dict[str, Any]], None]
 
 
+def _safe_error(exc: Exception) -> str:
+    """Error type and HTTP status only: the message can quote the API key header."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__
+
+
 class ClaudeApiEngine:
     name = "claude-api"
     endpoint = "https://api.anthropic.com/v1/messages"
@@ -59,7 +66,7 @@ class ClaudeApiEngine:
             usage = data.get("usage") or {}
             call["tokens"] = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
         except Exception as exc:
-            call["error"] = f"{type(exc).__name__}: {exc}"
+            call["error"] = _safe_error(exc)
             raise
         finally:
             call["durationMs"] = round((time.monotonic() - started) * 1000)
@@ -74,7 +81,7 @@ class ClaudeApiEngine:
             self._messages("ping", on_call, max_tokens=1)
             return {"ok": True, "model": self.model()}
         except Exception as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            return {"ok": False, "error": _safe_error(exc)}
 
     @staticmethod
     def _parse_json(text: str) -> dict[str, Any]:
