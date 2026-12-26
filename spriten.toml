@@ -1,4 +1,5 @@
-port = 8787
+# 8787 is taken by opencode-proxy on this Mac.
+port = 8788
 data_dir = "/Volumes/Thunder/AI/Spriten/var"
 models_dir = "/Volumes/Thunder/AI/Spriten/models"
 
@@ -10,7 +11,7 @@ max_active_jobs = 5
 image = ["codex-cli", "local-mlx"]
 # Router fallback order (filtered by configured engines + localOnly/offline hard filter).
 fallback = ["codex-cli", "local-mlx"]
-allow_metered = false
+allow_metered = true
 remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
 
 [local]
@@ -41,7 +42,7 @@ offline = false
 [claude]
 # metered text/vision helper; requires allow_metered = true and a verified key.
 # model can be overridden with SPRITEN_CLAUDE_MODEL; leave empty to disable.
-model = ""
+model = "claude-haiku-5-5"
 
 [codex]
 binary = "codex"

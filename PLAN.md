@@ -6,7 +6,8 @@ into style-locked game assets. Detailed rationale and option analysis live in
 
 ## Locked decisions
 
-- **Stack**: Python 3.12 + uv. FastAPI/uvicorn daemon on `127.0.0.1:8787`, SQLite
+- **Stack**: Python 3.12 + uv. FastAPI/uvicorn daemon on `127.0.0.1` (default port
+  8787; this Mac uses 8788 via `spriten.toml`, 8787 is opencode-proxy), SQLite
   (`var/spriten.db`), asset store under `/Volumes/Thunder/AI/Spriten/var`, MCP stdio
   proxy (`spriten-mcp`) → daemon HTTP. Optional Streamable HTTP `/mcp` later.
 - **Auth**: `codex-cli` uses the existing ChatGPT login in `~/.codex/auth.json`
@@ -460,4 +461,7 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
     localEngineCalls=3; second daemon with codex-cli disabled: project pinned to
     codex-cli generated via local-mlx with audit routerFallback requested
     codex-cli -> used local-mlx, remoteEngineCalls=0.
+- After Phase 4: daemon moved to port 8788; Claude Haiku 5.5 enabled as the metered
+  text/vision helper for style boards and style bibles (never images). `localOnly`
+  projects and offline mode never reach Claude, not even its availability probe.
 - Paused after Phase 4 per user request (next: Phase 5 optional extensions).

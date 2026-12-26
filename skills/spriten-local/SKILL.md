@@ -8,7 +8,7 @@ description: "Generate style-locked game assets through the local Spriten MCP se
 Local replacement for the Sprixen MCP workflow. No credits: every job runs on the
 configured engine and usage is recorded per engine (`get_status`, `get_usage`).
 
-- Server: MCP stdio `spriten-local` → daemon at `http://127.0.0.1:8787`.
+- Server: MCP stdio `spriten-local` → daemon at the `port` in `spriten.toml` (`http://127.0.0.1:8788`).
 - If tools return `DEPENDENCY_UNAVAILABLE`, start the daemon:
   `cd /Volumes/Thunder/AI/Spriten && uv run spriten serve`.
 - Generic bridge: `list_api_operations` → `describe_api_operation` → `call_api`

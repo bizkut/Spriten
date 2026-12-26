@@ -63,8 +63,11 @@ class StyleMixin:
         hexes = [rgb_to_hex(c) for c in pal]
         return hexes or ["#000000"]
 
-    def _claude(self):
+    def _claude(self, project: dict[str, Any]):
         if not self.config.engines.allow_metered:
+            return None
+        # Claude is remote: checked before the probe, which already leaves the machine.
+        if project["local_only"] or self._offline_mode():
             return None
         with self._claude_lock:
             if self._claude_checked:
@@ -177,7 +180,7 @@ class StyleMixin:
             f"{project['art_style'].replace('_', ' ')} {project['view_angle'].replace('_', ' ')} "
             f"board: {description[:140]}"
         )
-        adapter = self._claude()
+        adapter = self._claude(project)
         if adapter is not None:
             try:
                 out = adapter.describe_board(
@@ -675,7 +678,7 @@ class StyleMixin:
         )
         bible["materials"] = [{"name": m["name"], "colors": m["colors"]} for m in materials]
 
-        adapter = self._claude()
+        adapter = self._claude(project)
         if adapter is not None:
             try:
                 extra = adapter.style_bible_hints(ref_path, bible)

@@ -233,7 +233,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--smoke", action="store_true", help="generate one smoke image")
     p_doc.add_argument("--json", action="store_true", help="emit JSON report")
 
-    p_srv = sub.add_parser("serve", help="run the daemon (FastAPI on 127.0.0.1:8787)")
+    p_srv = sub.add_parser("serve", help="run the daemon (FastAPI on 127.0.0.1, port from config)")
     p_srv.add_argument("--config", default=None, help="path to spriten.toml")
     p_srv.add_argument("--port", type=int, default=None, help="override port")
     p_srv.add_argument("--host", default=None, help="override host")

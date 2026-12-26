@@ -8,7 +8,7 @@ sheets, ZIP, Godot billboard) and music (16-bar loop seam below click threshold,
 FLAC/WAV/OGG + download). Music uses the procedural synth engine (local LLM
 skipped per user directive; ACE-Step is not exercised).
 
-Requires `uv run spriten serve` running on 127.0.0.1:8787.
+Requires `uv run spriten serve` running (port from `spriten.toml`).
 """
 
 from __future__ import annotations

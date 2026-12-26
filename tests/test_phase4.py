@@ -132,6 +132,59 @@ def _gen(svc, project_id: str, **extra):
 # ---------------------------------------------------------------------------
 # router / localOnly / offline / fallback / audit
 # ---------------------------------------------------------------------------
+def test_claude_helper_never_reached_by_local_only_or_offline_projects(tmp_path, monkeypatch):
+    calls: list[str] = []
+
+    class RecordingClaude:
+        def __init__(self, config):
+            pass
+
+        def available(self):
+            return True
+
+        def probe(self):
+            calls.append("probe")
+            return {"ok": True}
+
+        def describe_board(self, image_path, prompt):
+            calls.append("describe_board")
+            return {"summary": "misty harbour"}
+
+        def style_bible_hints(self, image_path, base_bible):
+            calls.append("style_bible_hints")
+            return {}
+
+    monkeypatch.setattr("spriten.engines.claude_api.ClaudeApiEngine", RecordingClaude)
+    monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
+    _cfg, _db, _store, svc = _svc(tmp_path, codex=StubEngine(), local=LocalStubEngine())
+    svc.config = replace(svc.config, engines=replace(svc.config.engines, allow_metered=True))
+
+    def lock_style(**overrides) -> list[str]:
+        calls.clear()
+        pid = _new_project(svc, engine="local-mlx", **overrides)["id"]
+        batch = svc.preview_project_style(pid, {"description": "misty harbour at dawn", "count": 1})
+        done = _wait(
+            lambda: svc.get_project_style_previews(pid, batch["batchId"]),
+            lambda r: r["boards"] and r["boards"][0]["status"] in ("completed", "failed"),
+        )
+        assert done["boards"][0]["status"] == "completed", done
+        style = svc.set_project_style(pid, {"previewId": done["boards"][0]["id"]})
+        assert style["status"] == "completed", style
+        return list(calls)
+
+    svc.start()
+    try:
+        # First use of the service: not even the probe may leave the machine.
+        assert lock_style(localOnly=True) == []
+        assert lock_style() == ["probe", "describe_board", "style_bible_hints"]
+        # An ordinary project has opened the connection; localOnly must still not use it.
+        assert lock_style(localOnly=True) == []
+        monkeypatch.setenv("SPRITEN_OFFLINE", "1")
+        assert lock_style() == []
+    finally:
+        svc.stop()
+
+
 def test_router_localonly_offline_and_fallback(tmp_path, monkeypatch):
     monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
     # 1. codex unhealthy + local healthy: default create picks local; explicit pin falls back.
