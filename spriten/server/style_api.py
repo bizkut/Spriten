@@ -73,9 +73,12 @@ class StyleMixin:
             if self._claude_checked:
                 return self._claude_adapter
             self._claude_checked = True
-            from ..engines.claude_api import ClaudeApiEngine
+            if self.config.claude.provider == "cli":
+                from ..engines.claude_cli import ClaudeCliEngine as Engine
+            else:
+                from ..engines.claude_api import ClaudeApiEngine as Engine
 
-            adapter = ClaudeApiEngine(self.config)
+            adapter = Engine(self.config)
             if not adapter.available():
                 self._claude_adapter = None
                 return None
@@ -88,7 +91,7 @@ class StyleMixin:
             self._record_engine_call(
                 project["id"],
                 None,
-                engine="claude-api",
+                engine=f"claude-{self.config.claude.provider}",
                 model=call["model"],
                 role=role,
                 images=0,

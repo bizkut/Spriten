@@ -4,9 +4,11 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -14,8 +16,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
-from spriten.config import ConfigError, load_config
+from spriten.config import ClaudeConfig, ConfigError, load_config
 from spriten.engines.base import Capabilities
+from spriten.engines.claude_cli import ClaudeCliEngine, ClaudeCliError
 from spriten.pipeline import chroma, parallax, vfx_elements, vfx_sheet
 from spriten.server.app import create_app
 
@@ -47,6 +50,42 @@ def test_local_config_overrides_single_keys_and_paths_follow_the_file(tmp_path, 
 
     personal.write_text("port = ")
     with pytest.raises(ConfigError, match="spriten.local.toml"):
+        load_config(cfg_file)
+
+
+def test_claude_cli_uses_the_sign_in_and_reports_errors(tmp_path, monkeypatch):
+    fake = tmp_path / "claude"
+    fake.write_text(
+        f"""#!{sys.executable}
+import json, os, sys
+assert not any(k.startswith("ANTHROPIC_") for k in os.environ)
+if sys.argv[1:] == ["auth", "status"]:
+    print(json.dumps({{"loggedIn": True}})); sys.exit()
+image, text = json.loads(sys.stdin.readline())["message"]["content"]
+assert image["type"] == "image" and sys.argv[sys.argv.index("--tools") + 1] == ""
+print(json.dumps({{"type": "system"}}))
+if "Analyze" in text["text"]:
+    print(json.dumps({{"type": "result", "is_error": True, "api_error_status": 429, "result": "private text"}})); sys.exit(1)
+usage = {{"input_tokens": 2, "cache_creation_input_tokens": 1000, "output_tokens": 50}}
+print(json.dumps({{"type": "result", "is_error": False, "result": '{{"summary": "misty"}}', "usage": usage}}))
+"""
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-be-used")
+    monkeypatch.delenv("SPRITEN_CLAUDE_MODEL", raising=False)
+    board = tmp_path / "board.png"
+    Image.new("RGB", (8, 8)).save(board)
+    cfg = replace(make_config(tmp_path), claude=ClaudeConfig(model="m", provider="cli", binary=str(fake)))
+    engine, calls = ClaudeCliEngine(cfg), []
+    assert engine.available() and engine.probe(calls.append)["ok"] is True and calls == []
+    assert engine.describe_board(board, "Describe", calls.append) == {"summary": "misty"}
+    with pytest.raises(ClaudeCliError):
+        engine.style_bible_hints(board, {}, calls.append)
+    assert [(c["tokens"], c["error"]) for c in calls] == [(1052, None), (None, "claude: HTTP 429")]
+
+    cfg_file = tmp_path / "spriten.toml"
+    cfg_file.write_text('[claude]\nprovider = "login"\n')
+    with pytest.raises(ConfigError, match="provider"):
         load_config(cfg_file)
 
 

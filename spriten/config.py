@@ -35,6 +35,8 @@ class CodexConfig:
 @dataclass(frozen=True)
 class ClaudeConfig:
     model: str = ""
+    provider: str = "api"  # api (ANTHROPIC_API_KEY) | cli (Claude Code sign-in)
+    binary: str = "claude"
 
 
 @dataclass(frozen=True)
@@ -164,7 +166,13 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         daybreak=bool(codex_raw.get("daybreak", cd.daybreak)),
     )
     claude_raw = raw.get("claude", {}) or {}
-    claude = ClaudeConfig(model=str(claude_raw.get("model", ClaudeConfig.model)))
+    claude = ClaudeConfig(
+        model=str(claude_raw.get("model", ClaudeConfig.model)),
+        provider=str(claude_raw.get("provider", ClaudeConfig.provider)),
+        binary=str(claude_raw.get("binary", ClaudeConfig.binary)),
+    )
+    if claude.provider not in ("api", "cli"):
+        raise ConfigError(f'[claude] provider must be "api" or "cli", got "{claude.provider}"')
     loc_raw = raw.get("local", {}) or {}
     ld = LocalConfig()
     local = LocalConfig(

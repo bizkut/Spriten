@@ -13,7 +13,7 @@ max_active_jobs = 5
 image = ["codex-cli", "local-mlx"]
 # Router fallback order (filtered by configured engines + localOnly/offline hard filter).
 fallback = ["codex-cli", "local-mlx"]
-# true lets the paid Claude API describe style boards (needs ANTHROPIC_API_KEY).
+# true lets Claude describe style boards; see [claude].
 allow_metered = false
 remote_engines = ["codex-cli", "claude-api", "claude-cli", "fm"]
 
@@ -43,8 +43,11 @@ matte_input_size = 1024
 offline = false
 
 [claude]
-# Paid text/vision helper, never draws images. Used only when allow_metered = true
-# and ANTHROPIC_API_KEY works.
+# Text/vision helper, never draws images. Used only when allow_metered = true.
+# provider = "api": paid per use, needs ANTHROPIC_API_KEY.
+# provider = "cli": uses the installed Claude Code and its sign-in; counts towards
+# that plan's limits.
+provider = "api"
 # model can be overridden with SPRITEN_CLAUDE_MODEL; leave empty to disable.
 model = "claude-haiku-5-5"
 

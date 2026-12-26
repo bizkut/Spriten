@@ -465,6 +465,8 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
   boards and style bibles (never images). `localOnly` projects and offline mode never
   reach Claude, not even its availability probe. Every Claude call is in the usage
   ledger (successful ones) and the audit log (all, with the error if it failed).
+- `claude-cli` implemented: `[claude] provider = "cli"` sends the same requests through
+  Claude Code's own sign-in, with tools and customizations off and API keys removed.
 - Phase 5, effects and parallax implemented:
   - Element packs (`create_vfx_elements`, `list_vfx_elements`, `get_vfx_elements`): one
     image per element on a chroma key; `create_vfx(elementPackId)` moves them through
