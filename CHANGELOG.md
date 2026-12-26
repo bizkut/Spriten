@@ -10,7 +10,7 @@ First release, for Macs with Apple silicon.
 - Parallax backgrounds with 2–5 layers that repeat sideways.
 - Exports for Godot, Phaser, Unity, GameMaker, RPG Maker MZ and Tiled.
 - MCP server for AI agents, REST API and a small command line tool.
-- Image engines: Codex with a ChatGPT sign-in, Z-Image Turbo on your own Mac, and OpenAI or OpenCode with an API key.
+- Image engines: Codex with a ChatGPT sign-in, Z-Image Turbo on your own Mac, Antigravity with a Google sign-in, and OpenAI or OpenCode with an API key.
 - Optional style descriptions by Claude: with an Anthropic or OpenCode key, or a Claude Code sign-in.
 - Offline mode and private projects that never use a remote service.
 - Usage ledger, audit log and daily limits on paid requests.

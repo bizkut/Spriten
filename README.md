@@ -31,17 +31,20 @@ Character packages export to Godot, Phaser, Unity, GameMaker and RPG Maker MZ.
 ## Requirements
 
 - A Mac with Apple silicon. Developed and tested only there.
-- [uv](https://docs.astral.sh/uv/) (it installs Python for you) and `ffmpeg`: `brew install uv ffmpeg`
+- [uv](https://docs.astral.sh/uv/) (it installs the right Python, 3.12 to 3.14, for you) and `ffmpeg`: `brew install uv ffmpeg`
 - At least one image engine:
 
 | Engine | Needs | Speed | Runs offline |
 |---|---|---|---|
 | `codex-cli` | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT | about 30–80 s per image | No |
 | `local-mlx` | about 6 GB of disk, 10 GB of free memory | about 25–60 s per image on an M4 Pro | Yes |
+| `agy-cli` | [Antigravity CLI](https://antigravity.google/docs/cli/headless), signed in with Google | about 20–35 s per image | No |
 | `openai-api` | OpenAI API key | varies | No |
 | `opencode-api` | [OpenCode](https://opencode.ai/docs/console/) API key with a balance | varies | No |
 
 Spriten itself has no credits or subscription. Codex images count towards your ChatGPT plan's limits. The two API engines are billed per image by their provider.
+
+`codex-cli` and `local-mlx` are on by default. To use another one, add it to `image` under `[engines]` in your settings. Antigravity makes good images but allows few: a personal account got 3 before a wait of about 5 hours (December 2026). Spriten notices this and uses your other engines until the quota is back.
 
 ## Get started
 

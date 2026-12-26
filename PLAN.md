@@ -471,6 +471,10 @@ Re-checked `https://sprixen.com/llms-full.txt` (unchanged since first fetch) and
   else environment variables. Paid image engines `openai-api` and `opencode-api` need
   `allow_metered` and are used only when pinned, requested or listed first. OpenCode
   requests always send `x-opencode-session`; reported cost lands in the usage ledger.
+- `agy-cli` image engine: Google Antigravity CLI in headless mode with its own sign-in
+  (allowed by Google's terms; never use its token directly). The CLI reports SUCCESS when
+  its image tool failed, so the image file decides. A quota error blocks the engine until
+  the stated reset time.
 - Daily limits `paid_images_per_day` / `paid_texts_per_day` count every request sent with
   an API key (audit kinds `paid_image`, `paid_text`); over the limit: `QUOTA_EXCEEDED`.
 - GitHub Actions runs the tests on Apple silicon for every push and pull request.

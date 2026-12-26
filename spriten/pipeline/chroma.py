@@ -22,6 +22,10 @@ _PINKISH = re.compile(r"\b(pink|purple|violet|magenta|fuchsia|lilac|lavender|arc
 # how far a pixel may be from the painted background to count as background.
 _KEY_MATCH = 120.0
 _KEY_TOLERANCE = 95.0
+# How much stronger the key's channels are than the others in a pixel that still
+# carries key color, and how far from the background such pixels are looked for.
+_SPILL = 50
+_SPILL_REACH = 4
 _PLAIN_TOLERANCE = 36.0
 
 
@@ -81,6 +85,10 @@ def key_out(img: Image.Image, key: str, *, top_only: bool = False) -> KeyResult:
         # Growing the mask removes the blended edge pixels.
         grow = max(1, round(min(arr.shape[:2]) / 600))
         mask = ndimage.binary_dilation(dist <= _KEY_TOLERANCE, iterations=grow)
+        # JPEG sources smear the key into thin shapes; drop those tinted edge pixels.
+        r, g, b = (rgb[:, :, i] for i in range(3))
+        tint = np.minimum(r, b) - g if key == "magenta" else g - np.maximum(r, b)
+        mask |= ndimage.binary_dilation(mask, iterations=_SPILL_REACH) & (tint > _SPILL)
         method = "chroma"
     else:
         # The engine painted another plain color: it may occur in the art as well.

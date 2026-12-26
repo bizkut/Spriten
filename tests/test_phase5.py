@@ -23,12 +23,14 @@ from PIL import Image, ImageDraw
 
 from spriten.config import (
     REMOTE_ENGINES,
+    AgyConfig,
     ClaudeConfig,
     ConfigError,
     KeysConfig,
     OpenCodeConfig,
     load_config,
 )
+from spriten.engines.agy_cli import AgyCliEngine
 from spriten.engines.base import Capabilities, EngineError, ImageRequest
 from spriten.engines.claude_cli import ClaudeCliEngine, ClaudeCliError
 from spriten.engines.images_api import ImagesApiEngine
@@ -379,6 +381,95 @@ def test_claude_through_opencode(tmp_path, monkeypatch):
         assert usage["runs"] == 2 and usage["images"] == 0 and usage["reportedCostUsd"] == pytest.approx(0.004)
 
 
+def _fake_agy(tmp_path: Path) -> AgyCliEngine:
+    """An `agy` that acts out the case named in the prompt."""
+    fake, brain = tmp_path / "agy", tmp_path / "brain"
+    fake.write_text(
+        f"""#!{sys.executable}
+import json, os, shutil, sys
+from pathlib import Path
+if sys.argv[1] == "usage":
+    sys.exit(1 if os.path.exists({str(tmp_path / "signed-out")!r}) else 0)
+prompt = sys.argv[sys.argv.index("-p") + 1]
+Path({str(tmp_path / "last.json")!r}).write_text(json.dumps({{"argv": sys.argv, "files": sorted(os.listdir("."))}}))
+cid = "0981fa68-98ac-4d74-bedb-0c4b56cdb6fa"
+said = "Here is the image."
+folder = Path({str(brain)!r}) / cid
+shutil.rmtree(folder, ignore_errors=True); folder.mkdir(parents=True)
+if "CASE quota" in prompt:
+    said = "`ResourceExhausted, HTTP 429`: Your quota will reset after `1h2m3s`."
+elif "CASE declined" in prompt:
+    said = "I cannot create this."
+elif "CASE escape" in prompt:
+    cid = "../../outside"
+elif "CASE crash" in prompt:
+    sys.exit("boom")
+else:
+    shutil.copyfile({str(tmp_path / "art.jpg")!r}, folder / "art_1.jpg")
+print(json.dumps({{"conversation_id": cid, "status": "SUCCESS", "response": said, "usage": {{"total_tokens": 7}}}}))
+"""
+    )
+    fake.chmod(0o755)
+    Image.new("RGB", (64, 36), (200, 90, 40)).save(tmp_path / "art.jpg")
+    return AgyCliEngine(AgyConfig(binary=str(fake), timeout_s=10), brain=brain)
+
+
+def test_agy_makes_images_and_waits_out_its_quota(tmp_path, monkeypatch):
+    engine = _fake_agy(tmp_path)
+    assert engine.health()["ok"] is True
+    ref = tmp_path / "ref.png"
+    Image.new("RGB", (8, 8)).save(ref)
+
+    def run(prompt, **kw):
+        return engine.generate(ImageRequest(prompt=prompt, out_dir=tmp_path / "out", **kw))
+
+    raw = run("/logout a chest", width=1024, height=576, reference_images=[ref], reference_notes=["STYLE only"])
+    with Image.open(raw.path) as img:
+        assert img.format == "PNG" and img.size == (64, 36)
+    assert (raw.engine, raw.tokens) == ("agy-cli", 7)
+    last = json.loads((tmp_path / "last.json").read_text())
+    assert last["files"] == ["reference-1.png"]
+    sent = last["argv"][last["argv"].index("-p") + 1]
+    assert "16:9" in sent and "reference-1.png: STYLE only" in sent and not sent.startswith("/")
+    assert "--dangerously-skip-permissions" not in last["argv"] and "--disable-slash-commands" in last["argv"]
+
+    for case, code in (("declined", "INVALID_OUTPUT"), ("escape", "INVALID_OUTPUT"), ("crash", "ENGINE_ERROR")):
+        with pytest.raises(EngineError) as exc:
+            run(f"CASE {case}")
+        assert exc.value.code == code, case
+
+    with pytest.raises(EngineError) as exc:
+        run("CASE quota")
+    assert exc.value.code == "RATE_LIMITED"
+    assert "used up until" in engine.health()["error"]
+    (tmp_path / "last.json").unlink()
+    with pytest.raises(EngineError):
+        run("a chest")
+    assert not (tmp_path / "last.json").exists()  # not even tried
+    now = time.time()
+    monkeypatch.setattr("spriten.engines.agy_cli.time.time", lambda: now + 3600 + 2 * 60 + 4)
+    assert engine.health()["ok"] is True and run("a chest").path.is_file()
+
+    (tmp_path / "signed-out").touch()
+    assert "agy login" in engine.health()["error"]
+
+
+def test_agy_is_remote_and_optional(tmp_path):
+    cfg = make_config(tmp_path)
+    cfg = replace(cfg, engines=replace(cfg.engines, image=("codex-cli", "agy-cli"), remote_engines=REMOTE_ENGINES))
+    engines = {"codex-cli": ArtStub(), "agy-cli": _fake_agy(tmp_path)}
+    with TestClient(create_app(cfg, engines=engines)) as client:
+        assert client.post("/v1/projects", json={"name": "x"}).json()["engineId"] == "codex-cli"
+        assert client.post("/v1/projects", json={"name": "x", "engine": "agy-cli", "localOnly": True}).status_code == 503
+        pid = _project(client, engine="agy-cli")
+        gid = client.post("/v1/generations", json={"projectId": pid, "prompt": "chest"}).json()["generationId"]
+        gen = _poll(client, f"/v1/generations/{gid}")
+        audit = client.get("/v1/audit", params={"projectId": pid}).json()
+        assert audit["summary"]["remoteEngineCalls"] == 1, gen
+        metered = client.get("/v1/usage").json()["byEngine"]["agy-cli"]["meteredRuns"]
+        assert metered == 0
+
+
 # --- image steps ----------------------------------------------------------
 def test_chroma_key_avoids_the_art_colors_and_clears_enclosed_gaps():
     assert chroma.choose_key(["#FF20F0", "#301030"]) == "green"
@@ -393,6 +484,15 @@ def test_chroma_key_avoids_the_art_colors_and_clears_enclosed_gaps():
     assert out.method == "chroma"
     alpha = _alpha(out.image)
     assert alpha[150, 150] == 0 and alpha[0, 0] == 0 and alpha[90, 150] == 255
+
+    # A thin smoke edge tinted by JPEG compression goes; purple art away from the edge stays.
+    tinted = Image.new("RGB", (300, 300), (255, 0, 255))
+    td = ImageDraw.Draw(tinted)
+    td.rectangle([60, 60, 240, 240], fill=(190, 90, 180))
+    td.rectangle([63, 63, 237, 237], fill=(90, 80, 90))
+    td.rectangle([120, 120, 180, 180], fill=(190, 90, 180))
+    alpha = _alpha(chroma.key_out(tinted, "magenta").image)
+    assert alpha[150, 61] == 0 and alpha[150, 100] == 255 and alpha[150, 150] == 255
 
     # Another plain background: only the part connected to the border goes.
     white = Image.new("RGB", (300, 300), (252, 252, 252))

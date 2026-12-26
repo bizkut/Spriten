@@ -13,7 +13,7 @@ DEFAULT_MODELS_DIR = Path("models")
 
 
 # Engines that leave this computer, and those billed per use.
-REMOTE_ENGINES = ("codex-cli", "claude-api", "claude-cli", "fm", "openai-api", "opencode-api")
+REMOTE_ENGINES = ("codex-cli", "agy-cli", "claude-api", "claude-cli", "fm", "openai-api", "opencode-api")
 METERED_ENGINES = ("claude-api", "openai-api", "opencode-api")
 
 
@@ -58,6 +58,14 @@ class CodexConfig:
     max_concurrency: int = 2
     sandbox: str = "workspace-write"
     daybreak: bool = False
+
+
+@dataclass(frozen=True)
+class AgyConfig:
+    binary: str = "agy"
+    model: str = ""  # the agent's text model; the image model cannot be chosen
+    timeout_s: float = 240.0
+    max_concurrency: int = 2
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,7 @@ class Config:
     codex: CodexConfig = field(default_factory=CodexConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
     local: LocalConfig = field(default_factory=LocalConfig)
+    agy: AgyConfig = field(default_factory=AgyConfig)
     keys: KeysConfig = field(default_factory=KeysConfig)
     openai: OpenAIConfig = field(default_factory=OpenAIConfig)
     opencode: OpenCodeConfig = field(default_factory=OpenCodeConfig)
@@ -236,6 +245,13 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     )
     if claude.provider not in ("api", "opencode", "cli"):
         raise ConfigError(f'[claude] provider must be "api", "opencode" or "cli", got "{claude.provider}"')
+    agy_raw = raw.get("agy", {}) or {}
+    agy = AgyConfig(
+        binary=str(agy_raw.get("binary", AgyConfig.binary)),
+        model=str(agy_raw.get("model", AgyConfig.model)),
+        timeout_s=float(agy_raw.get("timeout_s", AgyConfig.timeout_s)),
+        max_concurrency=int(agy_raw.get("max_concurrency", AgyConfig.max_concurrency)),
+    )
     oa_raw, oc_raw = raw.get("openai", {}) or {}, raw.get("opencode", {}) or {}
     openai = OpenAIConfig(
         image_model=str(oa_raw.get("image_model", OpenAIConfig.image_model)),
@@ -280,6 +296,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         engines=engines,
         codex=codex,
         claude=claude,
+        agy=agy,
         keys=keys,
         openai=openai,
         opencode=opencode,

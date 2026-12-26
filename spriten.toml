@@ -13,6 +13,7 @@ max_active_jobs = 5
 image = ["codex-cli", "local-mlx"]
 # Router fallback order (filtered by configured engines + localOnly/offline hard filter).
 fallback = ["codex-cli", "local-mlx"]
+# "agy-cli" (Google Antigravity) can be added to `image` too. Its image quota is small.
 # Paid image engines "openai-api" and "opencode-api" can be added to `image`. They run
 # only for projects that choose them, or by default when listed first.
 # true allows everything that costs money or plan usage: those engines, and Claude

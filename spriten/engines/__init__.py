@@ -15,6 +15,10 @@ def get_image_engine(name: str, config: Config) -> ImageEngine:
         from .mflux_engine import LocalMlxEngine
 
         return LocalMlxEngine(config.local, config.models_dir)
+    if name == "agy-cli":
+        from .agy_cli import AgyCliEngine
+
+        return AgyCliEngine(config.agy)
     if name in ("openai-api", "opencode-api"):
         from .images_api import ImagesApiEngine
 
@@ -22,5 +26,5 @@ def get_image_engine(name: str, config: Config) -> ImageEngine:
     raise EngineError(
         "ENGINE_UNAVAILABLE",
         f"image engine not implemented yet: {name}",
-        hint="available engines: codex-cli, local-mlx, openai-api, opencode-api",
+        hint="available engines: codex-cli, local-mlx, agy-cli, openai-api, opencode-api",
     )
