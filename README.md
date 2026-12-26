@@ -1,0 +1,127 @@
+# Spriten
+
+Self-hosted game art generator for AI agents. Describe your game's look once, and every sprite, tile, effect and background after that is locked to the same palette, pixel grid and style.
+
+Spriten runs as a small server on your own computer. Your coding agent talks to it over [MCP](https://modelcontextprotocol.io), and your scripts can use its REST API.
+
+![A fox adventurer, loot items, an explosion and a forest background, all generated in one project](docs/images/showcase.png)
+
+## What it makes
+
+| Asset | How | Output |
+|---|---|---|
+| Style | 1–4 concept boards from a description; pick one to lock | 16-color palette, style rules, 6 material swatches |
+| Sprites and item packs | AI-drawn, background removed | PNG at exact size, 1–3 variants or up to 8 items per sheet |
+| Animations | AI-drawn frames guided by a pose skeleton | Sprite sheet, atlas, GIF |
+| Tiles and maps | AI-drawn seamless or isometric tiles, generated maps | PNG, Tiled TMX, Godot TileSet, JSON |
+| Effects | 43 built-in presets, AI-drawn elements, or complete AI effects | Frames, sheet, transparent WebM, Godot scene |
+| Parallax backgrounds | 2–5 AI-drawn layers that repeat sideways | PNG layers, Godot `Parallax2D` scene |
+| Music | Built-in synthesizer, no AI model | WAV, FLAC and OGG, with clean loops |
+
+Character packages export to Godot, Phaser, Unity, GameMaker and RPG Maker MZ.
+
+![An animated flame, explosion and magic circle](docs/images/effects.gif)
+
+*The flame and magic circle move AI-drawn elements through built-in presets. The explosion is a complete AI-drawn effect.*
+
+**The style lock doesn't depend on the AI behaving.** After an image is generated, Spriten itself removes the background, fits it to the pixel grid and maps every pixel to your project's palette. The untouched original is always kept next to the result.
+
+## Requirements
+
+- A Mac with Apple silicon. Developed and tested only there.
+- [uv](https://docs.astral.sh/uv/) (it installs Python for you) and `ffmpeg`: `brew install uv ffmpeg`
+- At least one image engine:
+
+| Engine | Needs | Speed | Runs offline |
+|---|---|---|---|
+| `codex-cli` | [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT | about 30–80 s per image | No |
+| `local-mlx` | about 6 GB of disk, 10 GB of free memory | about 25–60 s per image on an M4 Pro | Yes |
+
+Spriten has no credits or subscription. Codex images count towards your ChatGPT plan's limits.
+
+## Get started
+
+```sh
+git clone https://github.com/bizkut/Spriten.git
+cd Spriten
+uv sync
+uv run spriten doctor   # checks the setup and your engines
+uv run spriten serve    # leave this running
+```
+
+To use the local engine, download its models once while the server is running:
+
+```sh
+curl -X POST localhost:8787/v1/models/pull -H 'content-type: application/json' -d '{"model": "default"}'
+```
+
+### Connect your agent
+
+Add Spriten to your MCP client's configuration, with the real path to this folder:
+
+```json
+{
+  "mcpServers": {
+    "spriten-local": {
+      "command": "/path/to/Spriten/.venv/bin/spriten-mcp",
+      "env": { "SPRITEN_CONFIG": "/path/to/Spriten/spriten.toml" }
+    }
+  }
+}
+```
+
+Then ask for something like:
+
+> Create a pixel art project for a cozy forest game, show me two style boards, and make a fox adventurer once I pick one.
+
+[`skills/spriten-local/SKILL.md`](skills/spriten-local/SKILL.md) teaches an agent the full workflow. Copy it to your agent's skills folder.
+
+### Or use the REST API
+
+Interactive API documentation is at <http://localhost:8787/docs>.
+
+```sh
+curl -X POST localhost:8787/v1/projects -H 'content-type: application/json' \
+  -d '{"name": "Emberwood", "artStyle": "pixel_art", "resolution": "64x64"}'
+```
+
+## Settings
+
+`spriten.toml` holds the defaults. Put your own changes in `spriten.local.toml`, which git ignores:
+
+```toml
+port = 8790
+
+[engines]
+image = ["local-mlx"]
+```
+
+- **Work offline:** set `offline = true` under `[local]`, or start the server with `SPRITEN_OFFLINE=1`.
+- **Keep one project private:** create it with `localOnly: true`. Remote engines are then refused for that project.
+- **Claude (optional, paid):** with `allow_metered = true` and an `ANTHROPIC_API_KEY`, Claude describes style boards and refines the style rules. It never draws images, and is never used for `localOnly` projects.
+
+`get_usage` shows what each engine was used for, and `get_audit_log` lists every engine call and whether it left your computer.
+
+> [!WARNING]
+> The server has no login. It listens only on your own computer by default; don't expose it to a network or the internet.
+
+## Limits
+
+- The local engine draws single subjects well, but can't follow layout guides. Use Codex for animations, item packs and complete AI effects.
+- AI results vary. Failed images are detected and retried once, but look at the previews before you ship them.
+- Music is simple synthesizer music, not AI-composed.
+- No 3D models and no video-based animation.
+
+## Development
+
+```sh
+uv run pytest -q
+```
+
+The tests use a stand-in image engine, so they cost nothing. [`PLAN.md`](PLAN.md) records what is built and why, and [`SPEC.md`](SPEC.md) is the original design.
+
+## License and credits
+
+[MIT](LICENSE). The models are downloaded separately and have their own licenses: [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) and the [pixel art LoRA](https://huggingface.co/tarn59/pixel_art_style_lora_z_image_turbo) are Apache 2.0, and [BiRefNet](https://huggingface.co/onnx-community/BiRefNet_lite-ONNX) is MIT. Local images run on [mflux](https://github.com/filipstrand/mflux).
+
+Spriten's tools follow the naming of [Sprixen](https://sprixen.com), a hosted service, so that agent workflows carry over. This is an independent project, not affiliated with or endorsed by Sprixen.

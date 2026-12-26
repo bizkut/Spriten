@@ -5,7 +5,10 @@ build-backend = "hatchling.build"
 [project]
 name = "spriten"
 version = "0.1.0"
-description = "Self-hosted Sprixen-style game asset generator (daemon + MCP)"
+description = "Self-hosted, style-locked game asset generator with an MCP server and REST API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115",
@@ -27,6 +30,9 @@ spriten-mcp = "spriten.mcp_server:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["spriten"]
