@@ -288,6 +288,70 @@ def test_paid_image_engines_never_run_unasked(tmp_path, api_calls):
     assert api_calls.calls == []
 
 
+def test_daily_limit_stops_paid_requests(tmp_path, api_calls):
+    cfg = _paid_config(tmp_path)
+    cfg = replace(cfg, engines=replace(cfg.engines, paid_images_per_day=3))
+    elements = {"elements": ["flame", "smoke", "shard", "leaf", "rune"]}
+    with TestClient(create_app(cfg, engines={"codex-cli": ArtStub()})) as client:
+        pid = _project(client, engine="openai-api")
+        # Five images, two at a time: exactly three may leave.
+        pack = client.post("/v1/vfx/elements", json={"projectId": pid, **elements}).json()["elementPackId"]
+        doc = _poll(client, f"/v1/vfx/elements/{pack}")
+        assert doc["status"] == "failed" and doc["error"]["code"] == "QUOTA_EXCEEDED", doc
+        assert "paid_images_per_day" in json.dumps(doc["error"]["hint"])
+        assert len(api_calls.calls) == 3
+        assert client.get("/v1/status").json()["paidToday"]["images"] == {"used": 3, "limit": 3}
+        # Engines without an API key keep working.
+        free = client.post("/v1/vfx/elements", json={"projectId": _project(client, engine="codex-cli"), **elements})
+        assert _poll(client, f"/v1/vfx/elements/{free.json()['elementPackId']}")["status"] == "succeeded"
+    # A restart does not reset the count; a new day does.
+    with TestClient(create_app(cfg, engines={"codex-cli": ArtStub()})) as client:
+        run = lambda: _poll(client, "/v1/generations/" + client.post("/v1/generations", json={"projectId": pid, "prompt": "x"}).json()["generationId"])
+        assert run()["status"] == "failed" and len(api_calls.calls) == 3
+        client.app.state.service.db.execute("UPDATE audit_events SET ts='2020-01-01T00:00:00Z' WHERE kind='paid_image'")
+        assert run()["status"] == "succeeded" and len(api_calls.calls) == 4
+
+    cfg_file = tmp_path / "spriten.toml"
+    for bad in ("-1", "true", '"9"', "1.5"):
+        cfg_file.write_text(f"[engines]\npaid_images_per_day = {bad}\n")
+        with pytest.raises(ConfigError, match="paid_images_per_day"):
+            load_config(cfg_file)
+
+
+def test_claude_limit_and_recovery_after_a_failed_check(tmp_path, monkeypatch):
+    replies = [httpx.Response(503)]
+    sent = []
+
+    def post(url, **kw):
+        sent.append(kw["json"])
+        reply = replies.pop(0) if replies else httpx.Response(
+            200, json={"content": [{"type": "text", "text": '{"promptBlock": "from claude"}'}], "usage": {"input_tokens": 1, "output_tokens": 1}}
+        )
+        reply.request = httpx.Request("POST", url)
+        return reply
+
+    monkeypatch.setattr("spriten.engines.claude_api.httpx.post", post)
+    monkeypatch.delenv("SPRITEN_OFFLINE", raising=False)
+    monkeypatch.delenv("SPRITEN_CLAUDE_MODEL", raising=False)
+    cfg = _paid_config(tmp_path)
+    cfg = replace(
+        cfg,
+        engines=replace(cfg.engines, paid_texts_per_day=4),
+        claude=ClaudeConfig(model="m"),
+        keys=KeysConfig(anthropic="sk-ant-secret"),
+    )
+    with TestClient(create_app(cfg, engines={"codex-cli": StubEngine()})) as client:
+        def lock_style():
+            style = client.post(f"/v1/projects/{_project(client)}/style", json={"description": "misty harbour"}).json()
+            assert style["status"] == "completed", style
+            return "from claude" in json.dumps(style)
+
+        assert lock_style() is False  # the check failed
+        assert lock_style() is True  # checked again, then asked: three requests so far
+        assert lock_style() is True
+        assert lock_style() is False and len(sent) == 4  # limit reached: built-in text, nothing sent
+
+
 def test_claude_through_opencode(tmp_path, monkeypatch):
     calls = []
 

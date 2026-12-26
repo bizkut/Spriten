@@ -1,5 +1,7 @@
 # Spriten
 
+[![Tests](https://github.com/bizkut/Spriten/actions/workflows/tests.yml/badge.svg)](https://github.com/bizkut/Spriten/actions/workflows/tests.yml)
+
 Self-hosted game art generator for AI agents. Describe your game's look once, and every sprite, tile, effect and background after that is locked to the same palette, pixel grid and style.
 
 Spriten runs as a small server on your own computer. Your coding agent talks to it over [MCP](https://modelcontextprotocol.io), and your scripts can use its REST API.
@@ -46,7 +48,8 @@ Spriten itself has no credits or subscription. Codex images count towards your C
 ```sh
 git clone https://github.com/bizkut/Spriten.git
 cd Spriten
-uv sync
+git checkout v0.1.0     # a released version; skip this for the newest changes
+uv sync --locked
 uv run spriten doctor   # checks the setup and your engines
 uv run spriten serve    # leave this running
 ```
@@ -119,6 +122,7 @@ allow_metered = true
 
 - Without an entry, `OPENAI_API_KEY`, `OPENCODE_API_KEY` and `ANTHROPIC_API_KEY` from the environment are used.
 - Choose a paid image engine per project with `engine: "opencode-api"`, or list it first to make it the default. It is never used as an automatic fallback.
+- **Daily limit:** at most 20 paid images and 200 paid text requests per day. Every attempt counts, also a failed one. Change `paid_images_per_day` and `paid_texts_per_day` under `[engines]`; `get_status` shows today's count. The limit is on requests, not dollars, because most providers don't report the price.
 - Model names are under `[openai]` and `[opencode]`. **Check the price first:** on OpenCode, one image costs 2–3.5 cents with `seedream-5.5` but about $1 with `gpt-image-2.5-sunburst` (December 2026).
 - OpenCode requests carry the `x-opencode-session` header and a `spriten/<version>` user agent, as OpenCode asks. The Go plan doesn't include images.
 
@@ -137,10 +141,11 @@ allow_metered = true
 ## Development
 
 ```sh
+brew install --cask godot   # optional: without it, the Godot tests are skipped
 uv run pytest -q
 ```
 
-The tests use a stand-in image engine, so they cost nothing. [`PLAN.md`](PLAN.md) records what is built and why, and [`SPEC.md`](SPEC.md) is the original design.
+The tests use a stand-in image engine, so they cost nothing. They run on GitHub for every change. [`PLAN.md`](PLAN.md) records what is built and why, and [`SPEC.md`](SPEC.md) is the original design.
 
 ## License and credits
 

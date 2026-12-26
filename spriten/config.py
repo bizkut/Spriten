@@ -73,6 +73,8 @@ class EnginesConfig:
     fallback: tuple[str, ...] = ("codex-cli", "local-mlx")
     allow_metered: bool = False
     remote_engines: tuple[str, ...] = REMOTE_ENGINES
+    paid_images_per_day: int = 20
+    paid_texts_per_day: int = 200
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,13 @@ def _path(value: object, default: Path, base: Path) -> Path:
     return (base / Path(str(value or default)).expanduser()).resolve()
 
 
+def _limit(raw: dict[str, Any], name: str) -> int:
+    value = raw.get(name, getattr(EnginesConfig, name))
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(f"[engines] {name} must be a whole number, 0 or higher")
+    return value
+
+
 def _read_toml(p: Path) -> dict[str, Any]:
     try:
         with p.open("rb") as fh:
@@ -205,6 +214,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         allow_metered=bool(eng_raw.get("allow_metered", defaults.allow_metered)),
         # The built-in ones stay remote whatever the file says.
         remote_engines=tuple(dict.fromkeys((*REMOTE_ENGINES, *eng_raw.get("remote_engines", ())))),
+        paid_images_per_day=_limit(eng_raw, "paid_images_per_day"),
+        paid_texts_per_day=_limit(eng_raw, "paid_texts_per_day"),
     )
     cd = CodexConfig()
     codex_raw = raw.get("codex", {}) or {}

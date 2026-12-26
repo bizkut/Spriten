@@ -18,6 +18,10 @@ fallback = ["codex-cli", "local-mlx"]
 # true allows everything that costs money or plan usage: those engines, and Claude
 # describing style boards (see [claude]).
 allow_metered = false
+# Most requests per day to engines that use an API key. Every attempt counts, also a
+# failed one. 0 blocks them.
+paid_images_per_day = 20
+paid_texts_per_day = 200
 
 [local]
 # Local MLX Z-Image Turbo engine (mflux) + pixel-art LoRA. Models live under models_dir/hf.

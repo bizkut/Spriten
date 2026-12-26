@@ -76,7 +76,6 @@ class Service(
         self._engines: dict[str, ImageEngine] = dict(engines or {})
         self._engines_lock = threading.Lock()
         self._claude_lock = threading.Lock()
-        self._claude_checked = False
         self._claude_adapter = None
         self._health_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._health_lock = threading.Lock()
@@ -233,8 +232,38 @@ class Service(
                 engine = get_image_engine(name, self.config)
             except EngineError as exc:
                 raise api_error_from_engine(exc) from exc
+            if name in METERED_ENGINES:
+                engine.spend = lambda: self._count_paid_request(name, "image")
             self._engines[name] = engine
             return engine
+
+    # -- daily limit on paid requests -----------------------------------
+    def _paid_limit(self, kind: str) -> int:
+        engines = self.config.engines
+        return engines.paid_images_per_day if kind == "image" else engines.paid_texts_per_day
+
+    def _paid_today(self, conn: sqlite3.Connection, kind: str) -> int:
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        since = midnight.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sql = "SELECT COUNT(*) FROM audit_events WHERE kind=? AND ts>=?"
+        return int(conn.execute(sql, (f"paid_{kind}", since)).fetchone()[0])
+
+    def _count_paid_request(self, engine: str, kind: str) -> None:
+        """Reserve one paid request for today, or refuse it."""
+        limit = self._paid_limit(kind)
+        with self.db.transaction() as conn:  # holds the write lock: parallel requests cannot overshoot
+            if self._paid_today(conn, kind) < limit:
+                conn.execute(
+                    "INSERT INTO audit_events (ts, kind, engine, detail_json) VALUES (?,?,?,'{}')",
+                    (utcnow(), f"paid_{kind}", engine),
+                )
+                return
+        self._audit("paid_limit_reached", None, engine, {"kind": kind, "limit": limit})
+        raise EngineError(
+            "QUOTA_EXCEEDED",
+            f"today's limit of {limit} paid {kind} requests is reached; {engine} was not called",
+            hint=f"Raise paid_{kind}s_per_day under [engines] in spriten.local.toml, or use another engine.",
+        )
 
     def _project_row(self, project_id: str) -> dict[str, Any] | None:
         return self.db.query_one("SELECT * FROM projects WHERE id=?", (project_id,))
@@ -1562,8 +1591,14 @@ class Service(
             free_gb = round(shutil.disk_usage(self.store.root).free / 1e9, 1)
         except OSError:
             free_gb = None
+        with self.db.connect() as conn:
+            paid = {
+                f"{kind}s": {"used": self._paid_today(conn, kind), "limit": self._paid_limit(kind)}
+                for kind in ("image", "text")
+            }
         return {
             "ok": True,
+            "paidToday": paid,
             "version": __version__,
             "baseUrl": self.base_url,
             "dataDir": str(self.store.root),

@@ -305,7 +305,9 @@ selectable) + pixel-art LoRA; no credits, no network once cached.
 
 `openai-api` and `opencode-api` bill the user per image. Use them only when the user
 asks: `create_project(..., engine="opencode-api")`. `list_engines` marks them
-`metered: true`. Ask before making several images with one.
+`metered: true`. Ask before making several images with one. `get_status` shows
+`paidToday`. On `QUOTA_EXCEEDED` stop and tell the user; do not switch engines or raise
+the limit yourself.
 
 ## Errors (branch on `code`)
 

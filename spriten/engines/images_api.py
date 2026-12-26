@@ -7,7 +7,7 @@ import binascii
 import io
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 from PIL import Image
@@ -48,6 +48,8 @@ def _http_error(name: str, status: int) -> EngineError:
 
 class ImagesApiEngine:
     capabilities = Capabilities(reference_images=True, structure_guide=True)
+    # Called before each paid request; raises when the daily limit is reached.
+    spend: Callable[[], None] = staticmethod(lambda: None)
 
     def __init__(self, name: str, config: Config):
         self.name = name
@@ -118,6 +120,7 @@ class ImagesApiEngine:
         for ref in req.reference_images:
             if not Path(ref).is_file():
                 raise EngineError("VALIDATION_FAILED", f"reference image missing: {ref}")
+        self.spend()
         started = time.monotonic()
         try:
             with httpx.Client(timeout=_TIMEOUT_S) as client:

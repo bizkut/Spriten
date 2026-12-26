@@ -32,6 +32,8 @@ def _safe_error(exc: Exception) -> str:
 class ClaudeApiEngine:
     name = "claude-api"
     endpoint = "https://api.anthropic.com/v1/messages"
+    # Called before each paid request; raises when the daily limit is reached.
+    spend: Callable[[], None] = staticmethod(lambda: None)
 
     def __init__(self, config: Config):
         self.config = config
@@ -49,6 +51,7 @@ class ClaudeApiEngine:
         key = self._key()
         if not key:
             raise RuntimeError("API key is not set")
+        self.spend()
         payload: dict[str, Any] = {
             "model": self.model(),
             "max_tokens": max_tokens,

@@ -16,6 +16,7 @@ import httpx
 import numpy as np
 from PIL import Image, ImageOps
 
+from ..config import METERED_ENGINES
 from ..engines.base import EngineError, ImageRequest
 from ..pipeline.palette import derive_palette, rgb_to_hex
 from ..pipeline.style_bible import (
@@ -70,9 +71,9 @@ class StyleMixin:
         if project["local_only"] or self._offline_mode():
             return None
         with self._claude_lock:
-            if self._claude_checked:
+            # A failed check is repeated next time: the cause may have passed.
+            if self._claude_adapter is not None:
                 return self._claude_adapter
-            self._claude_checked = True
             if self.config.claude.provider == "cli":
                 from ..engines.claude_cli import ClaudeCliEngine as Engine
             elif self.config.claude.provider == "opencode":
@@ -82,15 +83,19 @@ class StyleMixin:
 
             adapter = Engine(self.config)
             if not adapter.available():
-                self._claude_adapter = None
                 return None
+            if self._claude_engine_name() in METERED_ENGINES:
+                adapter.spend = lambda: self._count_paid_request(self._claude_engine_name(), "text")
             probe = adapter.probe(self._claude_recorder(project, "claude_check"))
             self._claude_adapter = adapter if probe.get("ok") else None
             return self._claude_adapter
 
-    def _claude_recorder(self, project: dict[str, Any], role: str):
+    def _claude_engine_name(self) -> str:
         provider = self.config.claude.provider
-        engine = "opencode-api" if provider == "opencode" else f"claude-{provider}"
+        return "opencode-api" if provider == "opencode" else f"claude-{provider}"
+
+    def _claude_recorder(self, project: dict[str, Any], role: str):
+        engine = self._claude_engine_name()
 
         def record(call: dict[str, Any]) -> None:
             self._record_engine_call(
