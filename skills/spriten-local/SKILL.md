@@ -238,8 +238,9 @@ defaults to built-in style materials or the newest compatible custom pack).
   call `create_vfx(preset, elementPackId=...)` as often as needed: no further images.
 - `create_ai_vfx(projectId, prompt, frameCount=4|6|8|9|12|16, loop?)` draws one complete
   effect in one image; poll `get_vfx`. Use it for a unique effect, element packs for a
-  consistent set. On `INVALID_OUTPUT` retry with fewer frames. The local engine ignores
-  layout guides, so prefer element packs in `localOnly` projects.
+  consistent set. On `INVALID_OUTPUT` retry with fewer frames. The local engine
+  ignores layout guides and often misreads element prompts: in `localOnly` projects use
+  the plain presets (`create_vfx` without a pack).
 
 ### Parallax backgrounds
 

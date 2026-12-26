@@ -136,7 +136,7 @@ allow_metered = true
 
 ## Limits
 
-- The local engine draws single subjects well, but can't follow layout guides. Use Codex for animations, item packs and complete AI effects.
+- The local engine is fine for simple single objects, such as a potion or a chest. It is clearly weaker than Codex at characters and backgrounds, often misreads prompts for effect elements, and can't follow layout guides. Use Codex for animations, item packs and effects.
 - AI results vary. Failed images are detected and retried once, but look at the previews before you ship them.
 - Music is simple synthesizer music, not AI-composed.
 - No 3D models and no video-based animation.
