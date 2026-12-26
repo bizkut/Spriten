@@ -14,6 +14,7 @@ from typing import Any, Callable
 import httpx
 
 from ..config import Config
+from .base import uncounted_spend
 from .opencode import OPENCODE_BASE, opencode_headers
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
@@ -33,7 +34,7 @@ class ClaudeApiEngine:
     name = "claude-api"
     endpoint = "https://api.anthropic.com/v1/messages"
     # Called before each paid request; raises when the daily limit is reached.
-    spend: Callable[[], None] = staticmethod(lambda: None)
+    spend: Callable[[], None] = staticmethod(uncounted_spend)
 
     def __init__(self, config: Config):
         self.config = config

@@ -14,7 +14,7 @@ from PIL import Image
 
 from .. import __version__
 from ..config import Config
-from .base import Capabilities, EngineError, ImageRequest, RawImage
+from .base import Capabilities, EngineError, ImageRequest, RawImage, uncounted_spend
 from .opencode import OPENCODE_BASE, opencode_headers
 
 _TIMEOUT_S = 300.0
@@ -49,7 +49,7 @@ def _http_error(name: str, status: int) -> EngineError:
 class ImagesApiEngine:
     capabilities = Capabilities(reference_images=True, structure_guide=True)
     # Called before each paid request; raises when the daily limit is reached.
-    spend: Callable[[], None] = staticmethod(lambda: None)
+    spend: Callable[[], None] = staticmethod(uncounted_spend)
 
     def __init__(self, name: str, config: Config):
         self.name = name

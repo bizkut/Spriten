@@ -24,6 +24,15 @@ class EngineError(RuntimeError):
         }
 
 
+def uncounted_spend() -> None:
+    """Default `spend` of paid engines: without a daily counter nothing is sent."""
+    raise EngineError(
+        "ENGINE_UNAVAILABLE",
+        "paid engines run only inside the Spriten server, which counts the daily limit",
+        hint="Start it with `spriten serve`.",
+    )
+
+
 @dataclass(frozen=True)
 class Capabilities:
     seed: bool = False

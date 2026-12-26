@@ -215,6 +215,10 @@ def test_opencode_images_send_the_session_header_and_record_cost(tmp_path, api_c
 
 def test_openai_images_use_edits_for_references(tmp_path, api_calls):
     engine = ImagesApiEngine("openai-api", _paid_config(tmp_path))
+    with pytest.raises(EngineError, match="only inside the Spriten server"):
+        engine.generate(ImageRequest(prompt="uncounted", out_dir=tmp_path / "out"))
+    assert api_calls.calls == []
+    engine.spend = lambda: None
     raw = engine.generate(ImageRequest(prompt="a chest", out_dir=tmp_path / "out"))
     with Image.open(raw.path) as img:
         assert img.format == "PNG"
@@ -318,6 +322,23 @@ def test_daily_limit_stops_paid_requests(tmp_path, api_calls):
         cfg_file.write_text(f"[engines]\npaid_images_per_day = {bad}\n")
         with pytest.raises(ConfigError, match="paid_images_per_day"):
             load_config(cfg_file)
+
+
+def test_doctor_smoke_never_uses_a_paid_engine(tmp_path, api_calls, monkeypatch, capsys):
+    from spriten import cli
+
+    stub = ArtStub()
+    real = cli.get_image_engine
+    monkeypatch.setattr(cli, "get_image_engine", lambda name, cfg: stub if name == "codex-cli" else real(name, cfg))
+    cfg_file = tmp_path / "spriten.toml"
+    (tmp_path / "spriten.local.toml").write_text('[keys]\nopenai = "sk-openai-secret"\n')
+    for engines, code, drawn in (('["openai-api", "codex-cli"]', 0, 1), ('["openai-api"]', 1, 0)):
+        cfg_file.write_text(f"[engines]\nimage = {engines}\nallow_metered = true\npaid_images_per_day = 0\n")
+        stub.calls = 0
+        assert cli.main(["doctor", "--smoke", "--json", "--config", str(cfg_file)]) == code
+        report = json.loads(capsys.readouterr().out)
+        assert report["checks"]["engines"]["engines"]["openai-api"]["ok"] is True
+        assert stub.calls == drawn and api_calls.calls == []
 
 
 def test_claude_limit_and_recovery_after_a_failed_check(tmp_path, monkeypatch):

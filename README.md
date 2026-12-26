@@ -51,7 +51,7 @@ Spriten itself has no credits or subscription. Codex images count towards your C
 ```sh
 git clone https://github.com/bizkut/Spriten.git
 cd Spriten
-git checkout v0.1.0     # a released version; skip this for the newest changes
+git checkout v0.1.1     # a released version; skip this for the newest changes
 uv sync --locked
 uv run spriten doctor   # checks the setup and your engines
 uv run spriten serve    # leave this running

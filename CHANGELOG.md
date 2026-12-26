@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-27)
+
+- Fixed: `spriten doctor --smoke` could make a paid image that the daily limit did not count. It now uses only unpaid engines, and paid engines refuse to run outside the server.
+
 ## 0.1.0 (2026-12-27)
 
 First release, for Macs with Apple silicon.

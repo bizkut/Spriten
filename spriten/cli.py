@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .config import ConfigError, load_config
+from .config import METERED_ENGINES, ConfigError, load_config
 from .engines import get_image_engine
 from .engines.base import EngineError, ImageRequest
 
@@ -76,8 +76,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     smoke_ok = True
     if args.smoke:
         smoke_info: dict[str, Any] = {"ok": False}
-        if any_ok:
-            name = cfg.engines.image[0]
+        name = next(
+            (n for n, h in engines_report.items() if h.get("ok") and n not in METERED_ENGINES), None
+        )
+        if name:
             try:
                 engine = get_image_engine(name, cfg)
                 out_dir = cfg.data_dir / "tmp" / f"doctor-smoke-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -91,7 +93,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 smoke_info = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             smoke_ok = bool(smoke_info.get("ok"))
         else:
-            smoke_info["error"] = "no healthy image engine to smoke-test"
+            smoke_info["error"] = "no healthy unpaid image engine to smoke-test (paid ones are never used here)"
             smoke_ok = False
         report["checks"]["smoke"] = smoke_info
 
