@@ -128,7 +128,7 @@ def test_fallback_only_when_nothing_was_made(tmp_path):
 
 
 def test_refusal_by_codex_is_not_sent_to_the_local_model(tmp_path):
-    refusal = {"type": "item.completed", "item": {"type": "agent_message", "text": f"I can't help with that. {LINK}"}}
+    refusal = {"type": "item.completed", "item": {"type": "agent_message", "text": f"I can't help with that. {LINK} audiogen_TOPSECRET1"}}
     codex, local = _codex(tmp_path, [refusal]), FakeAudio("local-audio")
     codex.health = lambda: {"ok": True}
     svc = _service(tmp_path, codex, local)
@@ -259,6 +259,8 @@ def test_codex_sound_saves_the_wav(tmp_path, monkeypatch):
         ([_tool([{"type": "text", "text": f"moderation_blocked {LINK}"}])], 0, "CONTENT_BLOCKED"),
         ([_tool([{"type": "text", "text": "resource_exhausted"}])], 0, "RATE_LIMITED"),
         ([_tool([{"type": "text", "text": f"status unknown, see {LINK}"}])], 0, "ENGINE_ERROR"),
+        ([_tool([{"type": "text", "text": "pending. Task ID: audiogen_TOPSECRET1"}])], 0, "ENGINE_ERROR"),
+        ([_tool(error={"message": "timed out: audiogen_TOPSECRET1"})], 0, "ENGINE_ERROR"),
         ([_tool([_file(link="https://evil.example/x?sig=TOPSECRET")])], 0, "INVALID_OUTPUT"),
         ([], 0, "ENGINE_ERROR"),
         ([{"type": "turn.failed", "error": {"message": "You've hit your usage limit"}}], 1, "RATE_LIMITED"),

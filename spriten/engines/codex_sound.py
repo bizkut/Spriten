@@ -2,7 +2,7 @@
 
 Uses the ChatGPT login managed by `codex login`. The agent only passes our arguments
 to the Sound tool; the audio is downloaded from the link in the tool's own result.
-Links are signed, so they never appear in errors, logs or metadata.
+Its signed links and task IDs are private: they never appear in errors, logs or metadata.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from .codex_cli import map_failure
 MAX_SECONDS = 180.0  # per request, set by the plugin
 MAX_BYTES = 80_000_000
 DOWNLOAD_HOST = ".oaiusercontent.com"
-_LINK = re.compile(r"\w+://\S+")
+_PRIVATE = re.compile(r"\w+://\S+|\baudiogen_\w+")
 _BLOCKED = re.compile(r"moderation_blocked|content_policy", re.IGNORECASE)
 _LIMITED = re.compile(r"resource_exhausted|rate.?limit|usage.?limit|too many requests", re.IGNORECASE)
 
@@ -44,7 +44,7 @@ def build_prompt(arguments: dict[str, Any]) -> str:
 
 
 def _short(text: str) -> str:
-    return " ".join(_LINK.sub("[link]", text).split())[:300]
+    return " ".join(_PRIVATE.sub("[hidden]", text).split())[:300]
 
 
 def parse_events(stdout: str) -> dict[str, Any]:

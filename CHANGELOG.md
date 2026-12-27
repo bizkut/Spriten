@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the error of a failed Codex sound could show the Sound plugin's private task ID.
+
 ## 0.2.0 (2026-12-27)
 
 - New: sound effects. Describe a sound and get 1–4 variations, trimmed, at an even volume, as WAV, FLAC and OGG. Ambience such as rain or a campfire can be made as a seamless loop.
