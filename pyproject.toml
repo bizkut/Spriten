@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "spriten"
-version = "0.1.1"
+version = "0.2.0"
 description = "Self-hosted, style-locked game asset generator with an MCP server and REST API"
 readme = "README.md"
 license = "MIT"
@@ -22,6 +22,7 @@ dependencies = [
   "soundfile>=0.14.0",
   "mflux>=0.25.0",
   "onnxruntime>=1.32.0",
+  "mlx-audio[music]>=0.6.13 ; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

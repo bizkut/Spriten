@@ -1,4 +1,4 @@
-"""Async music generation (procedural synth; ACE-Step local LLM skipped), loop seam and downloads."""
+"""Async music generation, loop seam and downloads."""
 
 from __future__ import annotations
 
@@ -9,11 +9,24 @@ import traceback
 import uuid
 from typing import Any
 
-from ..engines.music import MusicRequest, ProceduralMusicEngine, SAMPLE_RATE
+import numpy as np
+
+from ..engines.audio import AudioRequest
+from ..engines.music import SAMPLE_RATE, ProceduralMusicEngine
 from ..pipeline import music as music_pipe
+from ..pipeline.sound import SILENT_PEAK
 from . import validation as v
 from .db import utcnow
 from .errors import APIError
+
+
+def _seconds_to_generate(params: dict[str, Any]) -> float:
+    """A loop needs a tail to blend, a bar to search for the best start, and an end to cut off."""
+    if not params["loop"]:
+        return float(params["durationSeconds"])
+    bpm = float(params["bpm"])
+    needed = music_pipe.loop_requirements(bpm, int(params["bars"]), SAMPLE_RATE)["requiredSamples"]
+    return needed / SAMPLE_RATE + music_pipe.bar_duration_s(bpm) + 1.5
 
 
 class MusicMixin:
@@ -31,7 +44,7 @@ class MusicMixin:
 
     def _music_row(self, music_id: str) -> dict[str, Any]:
         row = self.db.query_one(
-            "SELECT m.*, g.id AS gen_id, j.status AS job_status, j.stage, j.progress, "
+            "SELECT m.*, g.id AS gen_id, g.params_json, j.status AS job_status, j.stage, j.progress, "
             "j.error_code, j.error_message, j.error_hint, j.started_at, j.finished_at AS job_finished_at "
             "FROM music m JOIN generations g ON g.id = m.generation_id "
             "JOIN jobs j ON j.generation_id = m.generation_id WHERE m.id=?",
@@ -76,7 +89,8 @@ class MusicMixin:
             "key": row["key"],
             "durationSeconds": row["duration_s"] if row["duration_s"] is not None else requested.get("durationSeconds"),
             "requested": requested,
-            "engine": meta.get("engine", "procedural-synth"),
+            "engine": meta.get("engine") or json.loads(row["params_json"]).get("engine"),
+            "skippedEngines": meta.get("skippedEngines", []),
             "model": meta.get("model"),
             "formats": formats,
             "downloadUrl": wav["url"] if wav else None,
@@ -129,6 +143,7 @@ class MusicMixin:
         webhook_url = v.get_str(p, "webhookUrl", max_len=500, required=False)
         if webhook_url and not (webhook_url.startswith("http://") or webhook_url.startswith("https://")):
             raise v.invalid("webhookUrl", "must be an http(s) URL")
+        requested_engine = v.get_str(p, "engine", max_len=64)
 
         if request_id:
             existing = self.db.query_one(
@@ -158,9 +173,10 @@ class MusicMixin:
             "key": key,
             "seed": seed,
             "durationSeconds": duration_seconds,
-            "engine": "procedural-synth",
             "webhookUrl": webhook_url,
         }
+        engines, skipped = self._audio_candidates("music", project, requested_engine, _seconds_to_generate(params))
+        params.update(engine=engines[0], engines=engines, skipped=skipped)
         try:
             with self.db.transaction() as conn:
                 if request_id:
@@ -244,36 +260,49 @@ class MusicMixin:
                 raise APIError("RESOURCE_NOT_FOUND", f"music record missing for {gid}")
             workdir = self.store.music_dir(music_id)
             workdir.mkdir(parents=True, exist_ok=True)
-            engine = ProceduralMusicEngine()
+            engines = list(params.get("engines") or [params["engine"]])
+            skipped = list(params.get("skipped") or [])
             loop = bool(params.get("loop"))
             bpm = float(params["bpm"])
             bars = params.get("bars")
             target_duration = float(params["durationSeconds"])
-            if loop:
-                reqs = music_pipe.loop_requirements(bpm, int(bars), SAMPLE_RATE)
-                gen_duration = (reqs["requiredSamples"] + SAMPLE_RATE // 20) / SAMPLE_RATE
-            else:
-                gen_duration = target_duration
-            raw = engine.generate(
-                MusicRequest(
+            self.queue.set_progress(gid, "making music", 0.1)
+            raw = self._render_audio(
+                gid,
+                self._require_project(gen["project_id"]),
+                engines,
+                skipped,
+                AudioRequest(
                     prompt=params["prompt"],
                     out_path=workdir / "raw.wav",
-                    duration_s=gen_duration,
+                    duration_s=_seconds_to_generate(params),
+                    role="music",
+                    seed=int(params.get("seed") or 0),
+                    loop=loop,
                     bpm=bpm,
                     key=params.get("key"),
-                    loop=loop,
-                    bars=int(bars) if bars is not None else None,
-                    seed=int(params.get("seed") or 0),
-                    project_id=gen["project_id"],
-                    metadata={"musicId": music_id},
-                )
+                ),
             )
-            audio, sr = music_pipe.load_audio(raw.path)
+            audio, sr = music_pipe.load_48k(raw.path), SAMPLE_RATE
+            peak = float(np.abs(audio).max(initial=0.0))
+            if peak < SILENT_PEAK:
+                raise APIError("INVALID_OUTPUT", "the engine returned silence", hint={"action": "retry"}, retryable=True)
+            composed = raw.engine != ProceduralMusicEngine.name  # the synthesizer is exact by itself
+            if composed:  # room for the loop's blend, which adds two parts of the music
+                audio = audio * np.float32(min(1.0, 0.7 / peak))
             seam: dict[str, Any] | None = None
             if loop:
+                if composed:
+                    reqs = music_pipe.loop_requirements(bpm, int(bars), sr)
+                    # Leaves out the last second, where AI music likes to end.
+                    body = audio[: len(audio) - sr]
+                    audio = audio[music_pipe.best_loop_start(body, reqs["targetSamples"], reqs["fadeSamples"]) :]
                 final, seam = music_pipe.make_loop(audio, sr, bpm, int(bars))
             else:
                 final = music_pipe.trim_or_pad(audio, sr, target_duration)
+                if composed:
+                    fade = min(len(final), sr // 2)
+                    final[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
             stats = music_pipe.audio_stats(final, sr)
             paths = music_pipe.write_formats(final, sr, workdir, "music")
             actual_duration = len(final) / sr
@@ -295,8 +324,7 @@ class MusicMixin:
                 "engine": raw.engine,
                 "model": raw.model,
                 "engineMeta": raw.meta,
-                "aceStepAvailable": False,
-                "engineNote": "procedural synthesizer (local LLM skipped per user directive)",
+                "skippedEngines": skipped,
                 "requested": {
                     "loop": loop,
                     "bars": bars,
@@ -386,6 +414,8 @@ class MusicMixin:
                 webhook_url,
                 {"event": "music.failed", "musicId": music_id, "generationId": gid, "status": "failed", "error": body},
             )
+        finally:
+            self._release_audio_model()
 
     def get_music(self, music_id: str) -> dict[str, Any]:
         return self._music_doc(self._music_row(music_id))
@@ -395,7 +425,7 @@ class MusicMixin:
             if self._project_row(project_id) is None:
                 raise APIError("RESOURCE_NOT_FOUND", f"project not found: {project_id}")
             rows = self.db.query(
-                "SELECT m.*, g.id AS gen_id, j.status AS job_status, j.stage, j.progress, "
+                "SELECT m.*, g.id AS gen_id, g.params_json, j.status AS job_status, j.stage, j.progress, "
                 "j.error_code, j.error_message, j.error_hint, j.started_at, j.finished_at AS job_finished_at "
                 "FROM music m JOIN generations g ON g.id = m.generation_id "
                 "JOIN jobs j ON j.generation_id = m.generation_id WHERE m.project_id=? "
@@ -404,7 +434,7 @@ class MusicMixin:
             )
         else:
             rows = self.db.query(
-                "SELECT m.*, g.id AS gen_id, j.status AS job_status, j.stage, j.progress, "
+                "SELECT m.*, g.id AS gen_id, g.params_json, j.status AS job_status, j.stage, j.progress, "
                 "j.error_code, j.error_message, j.error_hint, j.started_at, j.finished_at AS job_finished_at "
                 "FROM music m JOIN generations g ON g.id = m.generation_id "
                 "JOIN jobs j ON j.generation_id = m.generation_id "

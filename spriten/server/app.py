@@ -302,6 +302,19 @@ def create_app(
     def get_parallax(request: Request, parallax_id: str) -> dict[str, Any]:
         return svc(request).get_parallax(parallax_id)
 
+    # -- sound effects ---------------------------------------------------
+    @app.post("/v1/sounds", status_code=202)
+    def generate_sound(request: Request, payload: Any = Body(...)) -> dict[str, Any]:
+        return svc(request).generate_sound(payload)
+
+    @app.get("/v1/sounds")
+    def list_sounds(request: Request, projectId: str | None = None) -> dict[str, Any]:
+        return svc(request).list_sounds(projectId)
+
+    @app.get("/v1/sounds/{sound_id}")
+    def get_sound(request: Request, sound_id: str) -> dict[str, Any]:
+        return svc(request).get_sound(sound_id)
+
     # -- music (Phase 3) -------------------------------------------------
     @app.post("/v1/music", status_code=202)
     def generate_music(request: Request, payload: Any = Body(...)) -> dict[str, Any]:

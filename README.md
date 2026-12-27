@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/bizkut/Spriten/actions/workflows/tests.yml/badge.svg)](https://github.com/bizkut/Spriten/actions/workflows/tests.yml)
 
-Self-hosted game art generator for AI agents. Describe your game's look once, and every sprite, tile, effect and background after that is locked to the same palette, pixel grid and style.
+Self-hosted game asset generator for AI agents. Describe your game's look once, and every sprite, tile, effect and background after that is locked to the same palette, pixel grid and style. It makes the sounds and music too.
 
 Spriten runs as a small server on your own computer. Your coding agent talks to it over [MCP](https://modelcontextprotocol.io), and your scripts can use its REST API.
 
@@ -18,7 +18,8 @@ Spriten runs as a small server on your own computer. Your coding agent talks to 
 | Tiles and maps | AI-drawn seamless or isometric tiles, generated maps | PNG, Tiled TMX, Godot TileSet, JSON |
 | Effects | 43 built-in presets, AI-drawn elements, or complete AI effects | Frames, sheet, transparent WebM, Godot scene |
 | Parallax backgrounds | 2–5 AI-drawn layers that repeat sideways | PNG layers, Godot `Parallax2D` scene |
-| Music | Built-in synthesizer, no AI model | WAV, FLAC and OGG, with clean loops |
+| Sound effects | AI-made from a description, 1–4 variations, or looping ambience | WAV, FLAC and OGG, trimmed and at an even volume |
+| Music | AI-made instrumental tracks, or a simple built-in synthesizer | WAV, FLAC and OGG, with seamless loops of an exact number of bars |
 
 Character packages export to Godot, Phaser, Unity, GameMaker and RPG Maker MZ.
 
@@ -46,21 +47,38 @@ Spriten itself has no credits or subscription. Codex images count towards your C
 
 `codex-cli` and `local-mlx` are on by default. To use another one, add it to `image` under `[engines]` in your settings. Antigravity makes good images but allows few: a personal account got 3 before a wait of about 5 hours (December 2026). Spriten notices this and uses your other engines until the quota is back.
 
+### Sounds and music
+
+These are tried in order; the first one that is set up is used.
+
+| Engine | Needs | Speed | Runs offline |
+|---|---|---|---|
+| `codex-sound` | [Codex CLI](https://github.com/openai/codex) with its Sound plugin, signed in with a paid ChatGPT plan | about 20–40 s per sound or track | No |
+| `local-audio` | 6 GB of disk, 8 GB of free memory, and the download below | about 5 s per sound, 20 s for a 2-minute track (M4 Pro) | Yes |
+| `procedural-synth` | nothing; music only, simple | instant | Yes |
+
+`local-audio` runs Stable Audio 3. **Powered by Stability AI.** Its [license](https://huggingface.co/stabilityai/stable-audio-3-medium/blob/main/LICENSE.md) is separate from Spriten's: free if you earn less than US$1 million a year, and commercial use needs a [free registration](https://stability.ai/community-license). You own what you make with it. Codex sounds carry an inaudible SynthID watermark.
+
+Change the order with `sound` and `music` under `[engines]`, or pass `engine` with a single request.
+
 ## Get started
 
 ```sh
 git clone https://github.com/bizkut/Spriten.git
 cd Spriten
-git checkout v0.1.1     # a released version; skip this for the newest changes
+git checkout v0.2.0     # a released version; skip this for the newest changes
 uv sync --locked
 uv run spriten doctor   # checks the setup and your engines
 uv run spriten serve    # leave this running
 ```
 
-To use the local engine, download its models once while the server is running:
+To use the local engines, download their models once while the server is running:
 
 ```sh
+# images
 curl -X POST localhost:8787/v1/models/pull -H 'content-type: application/json' -d '{"model": "default"}'
+# sounds and music
+curl -X POST localhost:8787/v1/models/pull -H 'content-type: application/json' -d '{"model": "audio"}'
 ```
 
 ### Connect your agent
@@ -138,7 +156,8 @@ allow_metered = true
 
 - The local engine is fine for simple single objects, such as a potion or a chest. It is clearly weaker than Codex at characters and backgrounds, can misread prompts for effect elements, and can't follow layout guides. Use Codex for animations, item packs and effects.
 - AI results vary. Failed images are detected and retried once, but look at the previews before you ship them.
-- Music is simple synthesizer music, not AI-composed.
+- Sounds and music are checked for silence, length and clean loops, but not for how they sound. Listen before you ship them.
+- Music is instrumental only.
 - No 3D models and no video-based animation.
 
 ## Development

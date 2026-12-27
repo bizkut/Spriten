@@ -1,6 +1,6 @@
 ---
 name: spriten-local
-description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural and AI-drawn VFX, parallax backgrounds, procedural music loops, local MLX (Z-Image Turbo + pixel LoRA, offline/localOnly, BiRefNet matte), and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
+description: "Generate style-locked game assets through the local Spriten MCP server (stdio `spriten-local`): style boards + style lock, sprites, item packs, sprite-sheet animations, non-destructive reprocessing, tiles, maps, procedural and AI-drawn VFX, parallax backgrounds, sound effects, music, local MLX (Z-Image Turbo + pixel LoRA, offline/localOnly, BiRefNet matte), and Godot/Phaser/Unity/GameMaker/RPG Maker exports."
 ---
 
 # Spriten local (Phase 4)
@@ -248,16 +248,26 @@ defaults to built-in style materials or the newest compatible custom pack).
   (sky, far, mid, near, foreground). Poll `get_parallax(parallaxId)`: `layers` back to
   front with `scroll` speeds and `seam.ok`, `preview`, `godotScene`, `zip`.
 
-## Step 8 — music (explicit `procedural-synth` engine; no local LLM)
+## Step 8 — sound effects and music
 
-Music uses the explicit deterministic `procedural-synth` engine (no model; local
-LLM/ACE-Step skipped per user directive; `engine="procedural-synth"`,
-`meta.aceStepAvailable=false`, ACE-Step deferred).
+Engines, tried in the configured order: `codex-sound` (Codex's Sound plugin, 20–40 s),
+`local-audio` (Stable Audio 3 on this Mac, about 5 s; needs `pull_model("audio")` once)
+and, for music only, `procedural-synth` (simple synthesizer). `localOnly` projects never
+use Codex. `skippedEngines` in a result says why an earlier engine was not used.
 
+- `generate_sound(projectId, prompt, durationSeconds?, variations=1..4, loop?, engine?,
+  seed?, requestId?)` → poll `get_sound(soundId)`. Describe what is **heard**, not what is
+  seen: "short wooden thud with a metal rattle", not "chest". `durationSeconds` is the
+  longest length (0.3–30, default 2); silence is trimmed, so results are often shorter.
+  Ask for 2–4 variations of sounds that repeat, such as footsteps and hits.
+- `loop=true` makes seamless ambience of exactly 2–60 s (rain, wind, a campfire).
+- Every variation has `formats.wav|flac|ogg` with `path` and `url`. Use OGG or WAV in games.
+- On `CONTENT_BLOCKED`, do not retry with another engine: describe a different sound.
+- You cannot hear the results. Tell the user which files to listen to.
 - `generate_music(projectId, prompt, loop=false, bars=1..32 (default 16 when loop),
   bpm=40..220 (default 100), key?, durationSeconds=2..120 (default 30, non-loop),
-  seed?, requestId?, webhookUrl?)` → async job (`musicId`, `generationId`,
-  `status: queued`). `projectId` is required.
+  engine?, seed?, requestId?, webhookUrl?)`. Instrumental only. Always set `bpm` to fit the
+  mood (calm 60–80, town 90–110, battle 130–160) and name instruments in the prompt.
 - Poll `get_music(musicId)` until `succeeded`/`failed`. Loop mode generates an
   extra tail, trims at the bar boundary, equal-power crossfades the seam and adds
   a 2 ms declick; `loopSeam` reports `seamDiff`, `clickThreshold`, `ok`,
@@ -283,7 +293,7 @@ selectable) + pixel-art LoRA; no credits, no network once cached.
   chain (filtered by localOnly/offline) and records `router_fallback` in audit.
 - `list_models()` → cached/loaded state for `z-image-turbo-q8`, `-q4`, pixel
   LoRA and BiRefNet_lite matte, health (offline, quant, steps, memory, mflux
-  version), loaded model info. `pull_model(model="default"|"all"|"q8"|"q4"|"matte")`
+  version), loaded model info. `pull_model(model="default"|"all"|"q8"|"q4"|"matte"|"audio")`
   downloads/caches into `models_dir/hf/hub` (fails cleanly in offline mode).
 - `bench(size=768, steps?, quant?, prompt?, seed?)` → load + 512 warmup + warm
   `size²` generation; returns `warmSeconds` (limit 60), `peakWorkingSetGb`
@@ -339,5 +349,5 @@ the limit yourself.
 
 ## Not yet available (Phase 5+)
 
-ACE-Step music (deferred; music uses explicit `procedural-synth`), local
+Sung vocals and speech, local
 text/vision LLM (skipped per directive), 3D/Character Studio.

@@ -699,6 +699,52 @@ def list_parallax(projectId: str | None = None):
     return _request("GET", "/v1/parallax", params=_body(projectId=projectId))
 
 
+# --- sound effects -----------------------------------------------------
+@mcp.tool()
+def generate_sound(
+    projectId: str,
+    prompt: str,
+    durationSeconds: float | None = None,
+    variations: int | None = None,
+    loop: bool | None = None,
+    engine: str | None = None,
+    seed: int | None = None,
+    requestId: str | None = None,
+):
+    """Make a sound effect from a description of what is heard (async; poll get_sound).
+
+    durationSeconds is the longest length: 0.3-30 (default 2), silence is trimmed.
+    variations: 1-4 different takes. loop=true makes seamless ambience of 2-60 s.
+    engine: codex-sound or local-audio; leave empty for the configured order.
+    """
+    return _request(
+        "POST",
+        "/v1/sounds",
+        json_body=_body(
+            projectId=projectId,
+            prompt=prompt,
+            durationSeconds=durationSeconds,
+            variations=variations,
+            loop=loop,
+            engine=engine,
+            seed=seed,
+            requestId=requestId,
+        ),
+    )
+
+
+@mcp.tool()
+def get_sound(soundId: str):
+    """Poll a sound effect: status and variations with paths to wav, flac and ogg files."""
+    return _request("GET", f"/v1/sounds/{soundId}")
+
+
+@mcp.tool()
+def list_sounds(projectId: str | None = None):
+    """List sound effects."""
+    return _request("GET", "/v1/sounds", params=_body(projectId=projectId))
+
+
 # --- music -------------------------------------------------------------
 @mcp.tool()
 def generate_music(
@@ -712,8 +758,13 @@ def generate_music(
     seed: int | None = None,
     requestId: str | None = None,
     webhookUrl: str | None = None,
+    engine: str | None = None,
 ):
-    """Start an async music job (procedural synth). Poll get_music."""
+    """Start an async instrumental music job. Poll get_music.
+
+    Set bpm (default 100) to fit the mood. loop=true makes a seamless loop of `bars` bars.
+    engine: codex-sound, local-audio or procedural-synth; empty for the configured order.
+    """
     body: dict[str, Any] = {"projectId": projectId, "prompt": prompt, "loop": loop}
     for k, val in (
         ("bars", bars),
@@ -723,6 +774,7 @@ def generate_music(
         ("seed", seed),
         ("requestId", requestId),
         ("webhookUrl", webhookUrl),
+        ("engine", engine),
     ):
         if val is not None:
             body[k] = val
@@ -787,13 +839,13 @@ def download_music(musicId: str, format: str = "wav"):
 # --- local MLX models, bench, audit ------------------------------------
 @mcp.tool()
 def list_models():
-    """List local MLX models (Z-Image q8/q4 + pixel LoRA + BiRefNet matte): cached/loaded/memory/offline."""
+    """List local MLX models (Z-Image q8/q4 + pixel LoRA, BiRefNet matte, Stable Audio 3): cached/loaded/memory/offline."""
     return _request("GET", "/v1/models")
 
 
 @mcp.tool()
 def pull_model(model: str = "default"):
-    """Download/cache local models under models_dir/hf: default | all | q8 | q4 | matte."""
+    """Download/cache local models under models_dir/hf: default | all | q8 | q4 | matte | audio (sounds and music, 6 GB)."""
     return _request("POST", "/v1/models/pull", json_body={"model": model})
 
 

@@ -13,6 +13,11 @@ max_active_jobs = 5
 image = ["codex-cli", "local-mlx"]
 # Router fallback order (filtered by configured engines + localOnly/offline hard filter).
 fallback = ["codex-cli", "local-mlx"]
+# Sound effects and music, tried in this order. "codex-sound" uses the Sound plugin of
+# the Codex CLI; "local-audio" needs a download first: pull_model with model "audio".
+# "procedural-synth" is a simple built-in synthesizer for music.
+sound = ["codex-sound", "local-audio"]
+music = ["codex-sound", "local-audio", "procedural-synth"]
 # "agy-cli" (Google Antigravity) can be added to `image` too. Its image quota is small.
 # Paid image engines "openai-api" and "opencode-api" can be added to `image`. They run
 # only for projects that choose them, or by default when listed first.
@@ -48,6 +53,10 @@ matte_file = "onnx/model.onnx"
 matte_input_size = 1024
 # offline = true (or SPRITEN_OFFLINE=1) blocks remote engines and HF network access.
 offline = false
+
+[audio]
+# Stable Audio 3 on MLX, for "local-audio". Loaded only while a job runs (about 7 GB).
+local_model = "mlx-community/stable-audio-3-medium"
 
 [claude]
 # Text/vision helper, never draws images. Used only when allow_metered = true.

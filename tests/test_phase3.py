@@ -639,49 +639,46 @@ def test_music_synth_loop_and_exports(tmp_path):
     target = reqs["targetSamples"]
     assert target == int(round(16 * 4 * 60 / 100 * 48000)) == 1843200
     gen_s = (reqs["requiredSamples"] + 48000) / 48000
-    from spriten.engines.music import ProceduralMusicEngine, MusicRequest
+    from spriten.engines.audio import AudioRequest
+    from spriten.engines.music import ProceduralMusicEngine
 
     eng = ProceduralMusicEngine()
     raw = eng.generate(
-        MusicRequest(
+        AudioRequest(
             prompt="upbeat medieval village music, acoustic guitar and flute",
             out_path=tmp_path / "raw.wav",
             duration_s=gen_s,
             bpm=bpm,
             key="C major",
             loop=True,
-            bars=bars,
             seed=7,
         )
     )
     assert raw.engine == "procedural-synth" and raw.model is None
-    assert raw.meta["aceStepAvailable"] is False
     audio, sr = music_pipe.load_audio(raw.path)
     assert sr == 48000 and audio.shape[1] == 2 and len(audio) >= reqs["requiredSamples"]
     # Deterministic synthesis.
     raw2 = eng.generate(
-        MusicRequest(
+        AudioRequest(
             prompt="upbeat medieval village music, acoustic guitar and flute",
             out_path=tmp_path / "raw2.wav",
             duration_s=gen_s,
             bpm=bpm,
             key="C major",
             loop=True,
-            bars=bars,
             seed=7,
         )
     )
     a2, _ = music_pipe.load_audio(raw2.path)
     assert np.array_equal(audio[: reqs["requiredSamples"]], a2[: reqs["requiredSamples"]])
     raw3 = eng.generate(
-        MusicRequest(
+        AudioRequest(
             prompt="upbeat medieval village music, acoustic guitar and flute",
             out_path=tmp_path / "raw3.wav",
             duration_s=gen_s,
             bpm=bpm,
             key="C major",
             loop=True,
-            bars=bars,
             seed=8,
         )
     )
@@ -775,7 +772,6 @@ def test_music_service_async_download_and_validation(tmp_path):
         )
         assert got["status"] == "succeeded", got
         assert got["engine"] == "procedural-synth" and got["model"] is None
-        assert got["meta"]["aceStepAvailable"] is False
         assert got["loop"] is True and got["bars"] == 16 and got["bpm"] == 100.0
         assert abs(got["durationSeconds"] - 38.4) < 1e-3
         seam = got["loopSeam"]

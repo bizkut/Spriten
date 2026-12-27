@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from ..engines import mflux_engine
+from ..engines import mflux_engine, stable_audio
 from ..engines.base import EngineError
 from ..pipeline import matte as matte_pipe
 from . import validation as v
@@ -153,6 +153,7 @@ class LocalMixin:
             "enabled": self.config.local.enabled,
             "offline": self._offline_mode(),
             "matte": matte,
+            "audio": stable_audio.model_info(self.config.models_dir, self.config.audio.local_model),
             "health": health,
             "loaded": loaded,
             "memory": {
@@ -173,11 +174,16 @@ class LocalMixin:
 
     def pull_model(self, payload: Any = None) -> dict[str, Any]:
         p = v.require_payload(payload) if payload is not None else {}
-        model = v.get_choice(p, "model", ("default", "all", "q8", "q4", "matte"), default="default")
+        model = v.get_choice(p, "model", ("default", "all", "q8", "q4", "matte", "audio"), default="default")
         offline = self._offline_mode()
         out: dict[str, Any] = {"model": model, "offline": offline, "pulled": [], "lora": None, "matte": None}
         try:
-            if model == "matte":
+            if model == "audio":
+                out["audio"] = stable_audio.pull_model(
+                    self.config.models_dir, self.config.audio.local_model, offline=offline
+                )
+                self._health_cache.pop("local-audio", None)
+            elif model == "matte":
                 path = matte_pipe.ensure_matte_model(self.config.models_dir, self.config.local, offline=offline)
                 out["matte"] = {"repo": self.config.local.matte_repo, "file": self.config.local.matte_file, "path": str(path), "sizeMb": round(path.stat().st_size / 1e6, 1)}
             elif model in ("all", "q8", "q4"):
@@ -207,7 +213,7 @@ class LocalMixin:
                 out["matte"] = {"repo": self.config.local.matte_repo, "file": self.config.local.matte_file, "path": str(mpath), "sizeMb": round(mpath.stat().st_size / 1e6, 1)}
         except EngineError as exc:
             raise api_error_from_engine(exc) from exc
-        self._audit("pull_model", None, "local-mlx", {"model": model, "offline": offline})
+        self._audit("pull_model", None, "local-audio" if model == "audio" else "local-mlx", {"model": model, "offline": offline})
         out["status"] = mflux_engine.model_status(self.config.models_dir, self.config.local)
         return out
 

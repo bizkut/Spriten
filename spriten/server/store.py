@@ -48,6 +48,9 @@ class Store:
     def parallax_dir(self, project_id: str, parallax_id: str) -> Path:
         return self.project_dir(project_id) / "parallax" / parallax_id
 
+    def sound_dir(self, project_id: str, sound_id: str) -> Path:
+        return self.project_dir(project_id) / "sounds" / sound_id
+
     def music_dir(self, music_id: str) -> Path:
         return self.root / "music" / music_id
 

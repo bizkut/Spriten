@@ -9,6 +9,7 @@ from ..engines.base import EngineError
 STATUS_BY_CODE: dict[str, int] = {
     "VALIDATION_FAILED": 400,
     "INVALID_ARGUMENT": 400,
+    "CONTENT_BLOCKED": 400,
     "UNAUTHENTICATED": 401,
     "RESOURCE_NOT_FOUND": 404,
     "JOB_IN_PROGRESS": 409,

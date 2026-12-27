@@ -3,7 +3,24 @@
 from __future__ import annotations
 
 from ..config import Config
+from .audio import AudioEngine
 from .base import EngineError, ImageEngine
+
+
+def get_audio_engine(name: str, config: Config) -> AudioEngine:
+    if name == "codex-sound":
+        from .codex_sound import CodexSoundEngine
+
+        return CodexSoundEngine(config.codex)
+    if name == "local-audio":
+        from .stable_audio import StableAudioEngine
+
+        return StableAudioEngine(config.audio, config.models_dir)
+    if name == "procedural-synth":
+        from .music import ProceduralMusicEngine
+
+        return ProceduralMusicEngine()
+    raise EngineError("ENGINE_UNAVAILABLE", f"unknown audio engine: {name}")
 
 
 def get_image_engine(name: str, config: Config) -> ImageEngine:

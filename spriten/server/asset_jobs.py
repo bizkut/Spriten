@@ -86,13 +86,17 @@ class AssetJobMixin:
         return {id_field: asset_id, "generationId": gid, "status": "queued"}
 
     def _run_asset_job(
-        self, gid: str, work: Callable[[str, dict[str, Any], dict[str, Any], ImageEngine], None]
+        self,
+        gid: str,
+        work: Callable[[str, dict[str, Any], dict[str, Any], Any], None],
+        engine_of: Callable[[str], Any] | None = None,
     ) -> None:
         """Run `work(gid, project, params, engine)` and record how the job ended."""
         try:
             gen = self.db.query_one("SELECT * FROM generations WHERE id=?", (gid,))
             params = json.loads(gen["params_json"])
-            work(gid, self._require_project(gen["project_id"]), params, self._engine(params["engine"]))
+            engine = (engine_of or self._engine)(params["engine"])
+            work(gid, self._require_project(gen["project_id"]), params, engine)
             self.queue.finish(gid, "succeeded", progress=1.0, stage="succeeded")
         except APIError as exc:
             self.queue.finish(gid, "failed", error=exc.to_body())

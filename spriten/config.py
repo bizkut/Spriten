@@ -13,8 +13,12 @@ DEFAULT_MODELS_DIR = Path("models")
 
 
 # Engines that leave this computer, and those billed per use.
-REMOTE_ENGINES = ("codex-cli", "agy-cli", "claude-api", "claude-cli", "fm", "openai-api", "opencode-api")
+REMOTE_ENGINES = ("codex-cli", "codex-sound", "agy-cli", "claude-api", "claude-cli", "fm", "openai-api", "opencode-api")
 METERED_ENGINES = ("claude-api", "openai-api", "opencode-api")
+AUDIO_ENGINES = {
+    "sound": ("codex-sound", "local-audio"),
+    "music": ("codex-sound", "local-audio", "procedural-synth"),
+}
 
 
 class ConfigError(RuntimeError):
@@ -79,6 +83,9 @@ class ClaudeConfig:
 class EnginesConfig:
     image: tuple[str, ...] = ("codex-cli",)
     fallback: tuple[str, ...] = ("codex-cli", "local-mlx")
+    # Tried in this order.
+    sound: tuple[str, ...] = ()
+    music: tuple[str, ...] = ("procedural-synth",)
     allow_metered: bool = False
     remote_engines: tuple[str, ...] = REMOTE_ENGINES
     paid_images_per_day: int = 20
@@ -110,6 +117,11 @@ class LocalConfig:
 
 
 @dataclass(frozen=True)
+class AudioConfig:
+    local_model: str = "mlx-community/stable-audio-3-medium"
+
+
+@dataclass(frozen=True)
 class Config:
     port: int = 8787
     data_dir: Path = DEFAULT_DATA_DIR
@@ -119,6 +131,7 @@ class Config:
     codex: CodexConfig = field(default_factory=CodexConfig)
     claude: ClaudeConfig = field(default_factory=ClaudeConfig)
     local: LocalConfig = field(default_factory=LocalConfig)
+    audio: AudioConfig = field(default_factory=AudioConfig)
     agy: AgyConfig = field(default_factory=AgyConfig)
     keys: KeysConfig = field(default_factory=KeysConfig)
     openai: OpenAIConfig = field(default_factory=OpenAIConfig)
@@ -164,6 +177,14 @@ def _limit(raw: dict[str, Any], name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ConfigError(f"[engines] {name} must be a whole number, 0 or higher")
     return value
+
+
+def _audio_engines(raw: dict[str, Any], role: str) -> tuple[str, ...]:
+    names = tuple(raw.get(role, getattr(EnginesConfig, role)))
+    for name in names:
+        if name not in AUDIO_ENGINES[role]:
+            raise ConfigError(f'[engines] {role}: unknown engine "{name}" (use {", ".join(AUDIO_ENGINES[role])})')
+    return names
 
 
 def _read_toml(p: Path) -> dict[str, Any]:
@@ -220,6 +241,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     engines = EnginesConfig(
         image=tuple(eng_raw.get("image", defaults.image)),
         fallback=tuple(eng_raw.get("fallback", defaults.fallback)),
+        sound=_audio_engines(eng_raw, "sound"),
+        music=_audio_engines(eng_raw, "music"),
         allow_metered=bool(eng_raw.get("allow_metered", defaults.allow_metered)),
         # The built-in ones stay remote whatever the file says.
         remote_engines=tuple(dict.fromkeys((*REMOTE_ENGINES, *eng_raw.get("remote_engines", ())))),
@@ -288,7 +311,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         offline=bool(loc_raw.get("offline", ld.offline)),
         small_text_encoder=bool(loc_raw.get("small_text_encoder", ld.small_text_encoder)),
     )
+    audio_raw = raw.get("audio", {}) or {}
     return Config(
+        audio=AudioConfig(local_model=str(audio_raw.get("local_model", AudioConfig.local_model))),
         port=int(os.environ.get("SPRITEN_PORT", raw.get("port", Config.port))),
         data_dir=_path(raw.get("data_dir"), DEFAULT_DATA_DIR, p.resolve().parent),
         models_dir=_path(raw.get("models_dir"), DEFAULT_MODELS_DIR, p.resolve().parent),

@@ -206,6 +206,12 @@ diffs non-zero, loop continuity passes; exported Godot `.tres` parses and loads 
 a sample scene; Phaser atlas valid JSON; `process_animation` tight/stabilize
 changes output deterministically.
 
+> **Update, December 27, 2026:** sounds and music now come from `codex-sound` (Codex's
+> Sound plugin) and `local-audio` (Stable Audio 3 medium on MLX), with `procedural-synth`
+> as the last fallback for music. Code: `engines/codex_sound.py`, `engines/stable_audio.py`,
+> `pipeline/sound.py`, `server/audio_api.py`. Another engine takes over only when surely
+> nothing was made; never after a content block. ACE-Step is no longer planned.
+
 ## Phase 3 — tiles, maps, music, VFX
 
 1. Tiles (`pipeline/tile.py`): `generate_tile` via codex-cli **with project style

@@ -24,6 +24,7 @@ from PIL import Image
 from .. import __version__
 from ..config import METERED_ENGINES, Config
 from ..engines import get_image_engine
+from ..engines.audio import AudioEngine
 from ..engines.base import EngineError, ImageEngine, ImageRequest, RawImage
 from ..pipeline import slicer
 from ..pipeline.contact_sheet import make_contact_sheet
@@ -34,6 +35,7 @@ from . import validation as v
 from .ai_vfx_api import AiVfxMixin
 from .animation_api import AnimationMixin
 from .asset_jobs import AssetJobMixin
+from .audio_api import AudioMixin
 from .db import Database, utcnow
 from .errors import APIError, api_error_from_engine
 from .export_api import ExportMixin
@@ -61,6 +63,7 @@ class Service(
     AiVfxMixin,
     ParallaxMixin,
     MusicMixin,
+    AudioMixin,
     AssetJobMixin,
 ):
     def __init__(
@@ -69,11 +72,13 @@ class Service(
         db: Database,
         store: Store,
         engines: dict[str, ImageEngine] | None = None,
+        audio_engines: dict[str, AudioEngine] | None = None,
     ):
         self.config = config
         self.db = db
         self.store = store
         self._engines: dict[str, ImageEngine] = dict(engines or {})
+        self._audio_engines: dict[str, AudioEngine] = dict(audio_engines or {})
         self._engines_lock = threading.Lock()
         self._claude_lock = threading.Lock()
         self._claude_adapter = None
@@ -90,7 +95,7 @@ class Service(
 
     def stop(self) -> None:
         self.queue.stop()
-        for engine in list(self._engines.values()):
+        for engine in [*self._engines.values(), *self._audio_engines.values()]:
             close = getattr(engine, "close", None)
             if callable(close):
                 try:
@@ -679,6 +684,8 @@ class Service(
             self._process_animation_job(gid)
         elif row["kind"] == "music":
             self._process_music_job(gid)
+        elif row["kind"] == "sound":
+            self._process_sound_job(gid)
         elif row["kind"] == "vfx_elements":
             self._process_vfx_elements_job(gid)
         elif row["kind"] == "ai_vfx":
@@ -1486,6 +1493,7 @@ class Service(
             out.append(info)
         return {
             "engines": out,
+            "audioEngines": self.list_audio_engines(),
             "fallback": list(self.config.engines.fallback),
             "offline": self._offline_mode(),
             "localOnlyAllowed": [
@@ -1574,7 +1582,7 @@ class Service(
         }
 
     def get_status(self) -> dict[str, Any]:
-        engines = self.list_engines()["engines"]
+        listing = self.list_engines()
         q = self.db.query_one(
             "SELECT COALESCE(SUM(CASE WHEN status='queued' THEN 1 ELSE 0 END),0) AS queued, "
             "COALESCE(SUM(CASE WHEN status='running' THEN 1 ELSE 0 END),0) AS running FROM jobs"
@@ -1603,7 +1611,8 @@ class Service(
             "baseUrl": self.base_url,
             "dataDir": str(self.store.root),
             "config": str(self.config.source) if self.config.source else None,
-            "engines": {e["name"]: e["health"] for e in engines},
+            "engines": {e["name"]: e["health"] for e in listing["engines"]},
+            "audioEngines": {e["name"]: e["health"] for e in listing["audioEngines"]},
             "queue": {
                 "queued": int(q["queued"]),
                 "running": int(q["running"]),

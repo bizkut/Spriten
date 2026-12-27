@@ -197,7 +197,6 @@ def make_config(tmp_path: Path, *, max_active_jobs: int = 5) -> Config:
         engines=EnginesConfig(
             image=("codex-cli",),
             allow_metered=False,
-            remote_engines=("codex-cli", "claude-api", "claude-cli", "fm"),
         ),
     )
 

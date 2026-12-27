@@ -1,10 +1,6 @@
-"""Deterministic procedural music engine (no local LLM).
+"""Built-in synthesizer for simple music: no AI model, works everywhere.
 
-Per the user directive "skip local LLM", Phase 3 music uses a lightweight
-software synthesizer instead of ACE-Step 1.5 MLX. The engine is deterministic
-(prompt + seed) and renders 48 kHz stereo WAV at the requested duration.
-The ACE-Step runner can be reinstated behind the same ``MusicEngine`` interface
-when a compatible MLX checkpoint loader is available.
+The same prompt, seed and settings always give the same 48 kHz stereo track.
 """
 
 from __future__ import annotations
@@ -12,12 +8,12 @@ from __future__ import annotations
 import hashlib
 import math
 import random
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 import soundfile as sf
+
+from .audio import AudioRequest, RawAudio
 
 SAMPLE_RATE = 48000
 
@@ -26,37 +22,6 @@ MAJOR = (0, 2, 4, 5, 7, 9, 11)
 MINOR = (0, 2, 3, 5, 7, 8, 10)
 MAJOR_PROG = [0, 4, 5, 3]  # I V vi IV (scale degrees)
 MINOR_PROG = [0, 5, 2, 6]  # i VI III VII
-
-
-@dataclass
-class MusicRequest:
-    prompt: str
-    out_path: Path
-    duration_s: float
-    bpm: float = 100.0
-    key: str | None = None
-    loop: bool = False
-    bars: int | None = None
-    seed: int = 0
-    project_id: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class RawMusic:
-    path: Path
-    engine: str
-    model: str | None
-    sample_rate: int
-    channels: int
-    duration_s: float
-    meta: dict[str, Any] = field(default_factory=dict)
-
-
-class MusicEngine(Protocol):
-    name: str
-
-    def generate(self, req: MusicRequest) -> RawMusic: ...
 
 
 def _midi_freq(midi: float) -> float:
@@ -324,8 +289,12 @@ class ProceduralMusicEngine:
     """Local software synthesizer (no model, no credits, deterministic)."""
 
     name = "procedural-synth"
+    max_seconds = 600.0
 
-    def generate(self, req: MusicRequest) -> RawMusic:
+    def health(self) -> dict[str, Any]:
+        return {"engine": self.name, "ok": True}
+
+    def generate(self, req: AudioRequest) -> RawAudio:
         audio = synthesize(
             prompt=req.prompt,
             duration_s=req.duration_s,
@@ -335,24 +304,11 @@ class ProceduralMusicEngine:
         )
         req.out_path.parent.mkdir(parents=True, exist_ok=True)
         sf.write(str(req.out_path), audio, SAMPLE_RATE, subtype="FLOAT")
-        return RawMusic(
+        return RawAudio(
             path=req.out_path,
             engine=self.name,
             model=None,
             sample_rate=SAMPLE_RATE,
-            channels=2,
             duration_s=float(len(audio)) / SAMPLE_RATE,
-            meta={
-                "engine": self.name,
-                "model": None,
-                "notes": "procedural synthesizer; ACE-Step 1.5 local LLM skipped per user directive",
-                "aceStepAvailable": False,
-                "seed": req.seed,
-                "bpm": req.bpm,
-                "key": req.key,
-            },
+            meta={"seed": req.seed},
         )
-
-
-def default_music_engine() -> ProceduralMusicEngine:
-    return ProceduralMusicEngine()

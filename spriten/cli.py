@@ -11,7 +11,7 @@ from typing import Any
 
 from . import __version__
 from .config import METERED_ENGINES, ConfigError, load_config
-from .engines import get_image_engine
+from .engines import get_audio_engine, get_image_engine
 from .engines.base import EngineError, ImageRequest
 
 SMOKE_PROMPT = (
@@ -73,6 +73,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             engines_ok = False
     report["checks"]["engines"] = {"ok": engines_ok and any_ok, "engines": engines_report}
 
+    # Sounds are optional: reported, but not needed for an OK.
+    audio: dict[str, Any] = {}
+    for name in dict.fromkeys((*cfg.engines.sound, *cfg.engines.music)):
+        audio[name] = get_audio_engine(name, cfg).health()
+    report["checks"]["audio"] = audio
+
     smoke_ok = True
     if args.smoke:
         smoke_info: dict[str, Any] = {"ok": False}
@@ -126,6 +132,8 @@ def _emit_doctor(report: dict[str, Any], as_json: bool) -> None:
                 )
             else:
                 print(f"engine {name}: FAIL ({h.get('error', 'unknown error')})")
+    for name, h in checks.get("audio", {}).items():
+        print(f"sound {name}: ok" if h.get("ok") else f"sound {name}: not available ({h.get('error', 'unknown error')})")
     if "smoke" in checks:
         s = checks["smoke"]
         if s.get("ok"):

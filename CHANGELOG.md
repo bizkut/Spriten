@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-12-27)
+
+- New: sound effects. Describe a sound and get 1–4 variations, trimmed, at an even volume, as WAV, FLAC and OGG. Ambience such as rain or a campfire can be made as a seamless loop.
+- New: AI music. Loops keep an exact number of bars and are cut where the end best matches the start.
+- New engines for both: `codex-sound` (OpenAI's Sound plugin through the Codex CLI, needs a paid ChatGPT plan) and `local-audio` (Stable Audio 3 on your Mac, private and offline after a 6 GB download). The built-in synthesizer remains as a last resort for music.
+- Changed: `generate_music` uses Codex first when it is available. Pass `engine: "procedural-synth"` for the old behavior.
+- Fixed: the server crashed on music tracks of about 90 seconds or longer.
+
 ## 0.1.1 (2026-12-27)
 
 - Fixed: `spriten doctor --smoke` could make a paid image that the daily limit did not count. It now uses only unpaid engines, and paid engines refuse to run outside the server.

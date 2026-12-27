@@ -336,12 +336,28 @@ CREATE TABLE parallax (
 CREATE INDEX idx_parallax_project ON parallax(project_id, created_at);
 """
 
+MIGRATION_6 = """
+CREATE TABLE sounds (
+  id TEXT PRIMARY KEY,
+  generation_id TEXT NOT NULL UNIQUE REFERENCES generations(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  prompt TEXT NOT NULL,
+  duration_s REAL NOT NULL,
+  loop INTEGER NOT NULL DEFAULT 0,
+  variations INTEGER NOT NULL,
+  meta_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_sounds_project ON sounds(project_id, created_at);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, MIGRATION_1),
     (2, MIGRATION_2),
     (3, MIGRATION_3),
     (4, MIGRATION_4),
     (5, MIGRATION_5),
+    (6, MIGRATION_6),
 ]
 
 

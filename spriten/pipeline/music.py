@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import soundfile as sf
+from scipy.signal import resample_poly
 
 SAMPLE_RATE = 48000
 BEATS_PER_BAR = 4
@@ -38,6 +39,61 @@ def load_audio(path: Path) -> tuple[np.ndarray, int]:
     return np.ascontiguousarray(data, dtype=np.float32), int(sr)
 
 
+def load_48k(path: Path) -> np.ndarray:
+    audio, sr = load_audio(path)
+    if sr != SAMPLE_RATE:
+        common = math.gcd(SAMPLE_RATE, sr)
+        audio = resample_poly(audio, SAMPLE_RATE // common, sr // common, axis=0).astype(np.float32)
+    return audio
+
+
+def best_loop_start(audio: np.ndarray, target: int, fade: int) -> int:
+    """Where to start a loop of `target` samples so that its end sounds most like its start.
+
+    AI music does not start exactly on a bar. Compares spectra `target` samples apart
+    and returns the start whose blended part (`fade` samples) matches best.
+    """
+    hop, size = 480, 2048
+    mono = audio.mean(axis=1)
+    count = (len(mono) - size) // hop + 1
+    lag, span = round(target / hop), max(1, fade // hop)
+    if count - lag <= span:
+        return 0
+    frames = np.lib.stride_tricks.sliding_window_view(mono, size)[::hop][:count]
+    spectra = np.log1p(50 * np.abs(np.fft.rfft(frames * np.hanning(size).astype(np.float32), axis=1))).astype(np.float32)
+    spectra -= spectra.mean(axis=0)  # compare what changes, not the overall tone
+    spectra /= np.linalg.norm(spectra, axis=1, keepdims=True) + 1e-6
+    alike = np.concatenate(([0.0], np.cumsum(np.sum(spectra[:-lag] * spectra[lag:], axis=1))))
+    return int(np.argmax(alike[span:] - alike[:-span])) * hop
+
+
+def crossfade_loop(audio: np.ndarray, target: int, fade: int) -> np.ndarray:
+    """Blend the `fade` samples after the loop point over its start, then declick the wrap."""
+    if len(audio) == 0:
+        raise ValueError("empty audio for loop")
+    needed = target + fade
+    if len(audio) < needed:  # repeat the material to reach the required length
+        audio = np.tile(audio, (math.ceil(needed / len(audio)), 1))
+    a = audio[:needed].astype(np.float32, copy=True)
+    out = a[:target].copy()
+    if fade > 1:
+        u = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        fade_in = np.sin(u * (math.pi / 2.0))[:, None]
+        fade_out = np.cos(u * (math.pi / 2.0))[:, None]
+        out[:fade] = a[:fade] * fade_in + a[target:] * fade_out
+    # A 2 ms micro-fade at both sides makes the step at the wrap ~0.
+    declick = _declick(fade)
+    if declick > 1:
+        ramp = np.linspace(0.0, 1.0, declick, endpoint=True, dtype=np.float32)[:, None]
+        out[:declick] *= ramp
+        out[-declick:] *= ramp[::-1]
+    return np.clip(out, -1.0, 1.0)
+
+
+def _declick(fade: int, sr: int = SAMPLE_RATE) -> int:
+    return min(fade, max(1, round(0.002 * sr)))
+
+
 def make_loop(audio: np.ndarray, sr: int, bpm: float, bars: int) -> tuple[np.ndarray, dict[str, Any]]:
     """Create an exact N-bar loop with an equal-power crossfade at the wrap seam.
 
@@ -47,28 +103,8 @@ def make_loop(audio: np.ndarray, sr: int, bpm: float, bars: int) -> tuple[np.nda
     """
     req = loop_requirements(bpm, bars, sr)
     target, fade = req["targetSamples"], req["fadeSamples"]
-    needed = target + fade
-    if len(audio) == 0:
-        raise ValueError("empty audio for loop")
-    if len(audio) < needed:
-        # Repeat the material to reach the required length.
-        reps = int(math.ceil(needed / len(audio)))
-        audio = np.tile(audio, (reps, 1))
-    a = audio[:needed].astype(np.float32, copy=True)
-    out = a[:target].copy()
-    if fade > 1:
-        u = np.linspace(0.0, 1.0, fade, dtype=np.float32)
-        fade_in = np.sin(u * (math.pi / 2.0))[:, None]
-        fade_out = np.cos(u * (math.pi / 2.0))[:, None]
-        out[:fade] = a[:fade] * fade_in + a[target : target + fade] * fade_out
-    # 2 ms declick micro-fade at both sides of the wrap: guarantees the seam
-    # sample step is ~0 while keeping the crossfade musical continuity.
-    declick = min(fade, max(1, int(round(0.002 * sr))))
-    if declick > 1:
-        ramp = np.linspace(0.0, 1.0, declick, endpoint=True, dtype=np.float32)[:, None]
-        out[:declick] *= ramp
-        out[-declick:] *= ramp[::-1]
-    out = np.clip(out, -1.0, 1.0)
+    out = crossfade_loop(audio, target, fade)
+    declick = _declick(fade)
     seam = loop_seam_metrics(out, sr)
     seam.update(
         {
@@ -152,7 +188,11 @@ def write_formats(audio: np.ndarray, sr: int, out_dir: Path, base_name: str = "m
     audio32 = np.asarray(audio, dtype=np.float32)
     sf.write(str(wav_path), audio32, sr, subtype="PCM_24")
     sf.write(str(flac_path), audio32, sr, format="FLAC", subtype="PCM_24")
-    sf.write(str(ogg_path), audio32, sr, format="OGG", subtype="VORBIS")
+    # In blocks: libsndfile's Vorbis encoder keeps each write on the stack, and a long
+    # track in one write crashes the process on a thread with a small stack.
+    with sf.SoundFile(str(ogg_path), "w", sr, audio32.shape[1], format="OGG", subtype="VORBIS") as ogg:
+        for start in range(0, len(audio32), sr):
+            ogg.write(audio32[start : start + sr])
     return {"wav": wav_path, "flac": flac_path, "ogg": ogg_path}
 
 
