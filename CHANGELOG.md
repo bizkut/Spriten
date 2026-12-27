@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Improved: looping ambience from the local model is crisper; a campfire sounded muffled.
 - Fixed: the error of a failed Codex sound could show the Sound plugin's private task ID.
 
 ## 0.2.0 (2026-12-27)

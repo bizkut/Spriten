@@ -57,6 +57,13 @@ def pull_model(models_dir: Path, repo: str, *, offline: bool) -> dict[str, Any]:
     return model_info(models_dir, repo)
 
 
+def _prompt(req: AudioRequest) -> str:
+    if req.role == "sound" and req.loop:
+        # Asking for "even and continuous" made this model's ambience dull and muffled.
+        return f"{req.prompt.strip().rstrip('.')}, seamless loop. Crisp, detailed, high-quality recording."
+    return describe(req)
+
+
 class StableAudioEngine:
     name = "local-audio"
     max_seconds = 380.0
@@ -84,7 +91,7 @@ class StableAudioEngine:
         started = time.monotonic()
         with self._lock:
             model = self._load()
-            text = describe(req)
+            text = _prompt(req)
             try:
                 result = next(iter(model.generate(text, duration=float(req.duration_s), seed=req.seed)))
                 audio = np.array(result.audio)
