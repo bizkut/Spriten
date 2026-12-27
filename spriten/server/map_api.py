@@ -653,11 +653,8 @@ class MapMixin:
         return self._map_doc(self._load_map_row(map_id))
 
     def delete_map(self, map_id: str) -> dict[str, Any]:
-        row = self._load_map_row(map_id)
-        self.db.execute("DELETE FROM maps WHERE id=?", (map_id,))
-        map_dir = self.store.maps_dir(row["project_id"], map_id)
-        if map_dir.exists():
-            shutil.rmtree(map_dir, ignore_errors=True)
+        self._load_map_row(map_id)
+        self.delete_asset("map", map_id)
         return {"deleted": True, "mapId": map_id}
 
     def export_map(self, map_id: str, format: str) -> dict[str, Any]:

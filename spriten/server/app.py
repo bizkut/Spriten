@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import mimetypes
 from contextlib import asynccontextmanager
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -18,6 +21,30 @@ from .db import Database
 from .errors import APIError
 from .service import Service
 from .store import Store
+
+WEB = Path(__file__).with_name("web")
+
+
+def _own_page(origin: str, host_header: str, allowed: tuple[str, ...]) -> bool:
+    """Whether a browser request comes from a page this server served.
+
+    The origin must be the address the request went to, and a name must be known: a
+    foreign name can be made to point to this computer (DNS rebinding).
+    """
+    try:
+        parts = urlsplit(origin)
+        name = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    if not name or parts.netloc.lower() != host_header.lower():
+        return False
+    if name == "localhost" or name in allowed:
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return False
 
 
 def create_app(
@@ -79,8 +106,58 @@ def create_app(
         )
         return JSONResponse(status_code=500, content=err.to_body())
 
+    @app.middleware("http")
+    async def _no_foreign_pages(request: Request, call_next: Any) -> Any:
+        """The server has no login, so other websites must not be able to use it."""
+        origin = request.headers.get("origin")
+        if (
+            origin is not None
+            and request.method not in ("GET", "HEAD", "OPTIONS")
+            and not _own_page(origin, request.headers.get("host", ""), cfg.server.allowed_hosts)
+        ):
+            err = APIError(
+                "ORIGIN_REFUSED",
+                "requests from other websites are refused",
+                hint="Open Spriten at localhost, or add its host name to allowed_hosts under [server].",
+            )
+            return JSONResponse(status_code=err.status_code, content=err.to_body())
+        return await call_next(request)
+
     def svc(request: Request) -> Service:
         return request.app.state.service
+
+    # -- gallery ---------------------------------------------------------
+    @app.get("/", include_in_schema=False)
+    @app.get("/gallery.{ext}", include_in_schema=False)
+    def gallery_page(ext: Literal["html", "js", "css", "svg"] = "html") -> FileResponse:
+        return FileResponse(
+            WEB / f"gallery.{ext}",
+            headers={
+                "cache-control": "no-cache",
+                "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+                "x-content-type-options": "nosniff",
+            },
+        )
+
+    @app.get("/v1/projects/{project_id}/gallery")
+    def get_gallery(request: Request, project_id: str) -> dict[str, Any]:
+        return svc(request).get_gallery(project_id)
+
+    @app.delete("/v1/assets/{kind}/{asset_id}")
+    def delete_asset(request: Request, kind: str, asset_id: str) -> dict[str, Any]:
+        return svc(request).delete_asset(kind, asset_id)
+
+    @app.delete("/v1/projects/{project_id}")
+    def delete_project(request: Request, project_id: str) -> dict[str, Any]:
+        return svc(request).delete_project(project_id)
+
+    @app.post("/v1/generations/{generation_id}/cancel")
+    def cancel_job(request: Request, generation_id: str) -> dict[str, Any]:
+        return svc(request).cancel_job(generation_id)
+
+    @app.delete("/v1/generations/{generation_id}")
+    def dismiss_job(request: Request, generation_id: str) -> dict[str, Any]:
+        return svc(request).dismiss_job(generation_id)
 
     @app.get("/health")
     def health() -> dict[str, Any]:

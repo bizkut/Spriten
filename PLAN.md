@@ -211,6 +211,10 @@ changes output deterministically.
 > as the last fallback for music. Code: `engines/codex_sound.py`, `engines/stable_audio.py`,
 > `pipeline/sound.py`, `server/audio_api.py`. Another engine takes over only when surely
 > nothing was made; never after a content block. ACE-Step is no longer planned.
+>
+> **Gallery:** `server/gallery_api.py` (listing, exact deletion, cancelling) and
+> `server/web/` (plain HTML, CSS and JavaScript, no build step). Every asset has its own
+> folder, which is what deletion removes.
 
 ## Phase 3 — tiles, maps, music, VFX
 

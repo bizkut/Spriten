@@ -8,6 +8,9 @@ models_dir = "models"
 [server]
 host = "127.0.0.1"
 max_active_jobs = 5
+# Host names a browser may use to change things, besides localhost and IP addresses.
+# Only needed when the server is reached through a name of your own.
+allowed_hosts = []
 
 [engines]
 image = ["codex-cli", "local-mlx"]

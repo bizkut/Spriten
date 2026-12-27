@@ -102,6 +102,14 @@ Then ask for something like:
 
 [`skills/spriten-local/SKILL.md`](skills/spriten-local/SKILL.md) teaches an agent the full workflow. Copy it to your agent's skills folder.
 
+### See what you have
+
+Open <http://localhost:8787> in your browser for the gallery: all sprites, animations, effects, tiles, maps, backgrounds, sounds and music of a project, with players, downloads and running jobs.
+
+![The gallery with sprites and effects of one project](docs/images/gallery.png)
+
+You can also pick another variant of a sprite, cancel waiting jobs, and delete assets or whole projects. Deleting removes the files from your disk for good. Only the gallery and the REST API can do that; there is no delete tool for agents, except for maps.
+
 ### Or use the REST API
 
 Interactive API documentation is at <http://localhost:8787/docs>.
@@ -150,7 +158,7 @@ allow_metered = true
 `get_usage` shows what each engine was used for, and `get_audit_log` lists every engine call and whether it left your computer.
 
 > [!WARNING]
-> The server has no login. It listens only on your own computer by default; don't expose it to a network or the internet.
+> The server has no login. It listens only on your own computer by default; don't expose it to a network or the internet. Other websites open in your browser can't make or delete anything: such requests are refused. If you reach Spriten through a host name of your own, add it to `allowed_hosts` under `[server]`.
 
 ## Limits
 

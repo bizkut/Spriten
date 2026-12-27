@@ -323,8 +323,17 @@ asks: `create_project(..., engine="opencode-api")`. `list_engines` marks them
 `paidToday`. On `QUOTA_EXCEEDED` stop and tell the user; do not switch engines or raise
 the limit yourself.
 
+## Gallery
+
+The server's address in a browser is a gallery of everything made. After making assets,
+give the user the link `<base URL>/#<projectId>` (base URL: `baseUrl` from `get_status`),
+above all for sounds, which you cannot judge. The user deletes unwanted assets there. Do
+not delete anything yourself unless the user asks for exactly that.
+
 ## Errors (branch on `code`)
 
+- `ASSET_IN_USE`: something else needs it, such as a map its tiles.
+- `ORIGIN_REFUSED`: a web page from another address tried to change something.
 - `VALIDATION_FAILED` / `INVALID_ARGUMENT`: read `hint.details` (`field`, `reason`);
   fix once, then ask.
 - `RESOURCE_NOT_FOUND`: re-list (`list_projects`, `get_generation`,

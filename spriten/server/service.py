@@ -39,6 +39,7 @@ from .audio_api import AudioMixin
 from .db import Database, utcnow
 from .errors import APIError, api_error_from_engine
 from .export_api import ExportMixin
+from .gallery_api import GalleryMixin
 from .jobs import JobQueue
 from .local_api import LocalMixin
 from .map_api import MapMixin
@@ -64,6 +65,7 @@ class Service(
     ParallaxMixin,
     MusicMixin,
     AudioMixin,
+    GalleryMixin,
     AssetJobMixin,
 ):
     def __init__(

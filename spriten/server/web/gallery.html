@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spriten gallery</title>
+  <link rel="icon" href="/gallery.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/gallery.css">
+  <script src="/gallery.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1><img src="/gallery.svg" alt="" width="24" height="24"> Spriten</h1>
+    <label class="field">Project <select id="project"></select></label>
+    <label class="field grow">Search <input id="search" type="search" placeholder="fox, coin, forest…"></label>
+    <button id="delete-project" class="quiet danger" hidden>Delete project</button>
+  </header>
+
+  <main>
+    <section id="style" aria-label="Project style" hidden></section>
+    <section id="jobs" aria-label="In progress" hidden></section>
+    <nav id="filters" aria-label="Asset types"></nav>
+    <div id="groups"></div>
+    <p id="empty" hidden></p>
+  </main>
+
+  <dialog id="detail" aria-labelledby="detail-title"></dialog>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="actions">
+        <button value="no" autofocus>Keep</button>
+        <button value="yes" class="danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="message" role="status" aria-live="polite"></div>
+  <noscript><p>The gallery needs JavaScript.</p></noscript>
+</body>
+</html>

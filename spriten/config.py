@@ -51,6 +51,7 @@ class OpenCodeConfig:
 @dataclass(frozen=True)
 class ServerConfig:
     host: str = "127.0.0.1"
+    allowed_hosts: tuple[str, ...] = ()  # names a browser may use, besides localhost and IP addresses
     max_active_jobs: int = 5
 
 
@@ -235,6 +236,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     sd = ServerConfig()
     server = ServerConfig(
         host=str(srv_raw.get("host", sd.host)),
+        allowed_hosts=tuple(str(h).lower() for h in srv_raw.get("allowed_hosts", sd.allowed_hosts)),
         max_active_jobs=int(srv_raw.get("max_active_jobs", sd.max_active_jobs)),
     )
 

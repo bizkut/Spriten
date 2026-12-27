@@ -13,6 +13,8 @@ STATUS_BY_CODE: dict[str, int] = {
     "UNAUTHENTICATED": 401,
     "RESOURCE_NOT_FOUND": 404,
     "JOB_IN_PROGRESS": 409,
+    "ASSET_IN_USE": 409,
+    "ORIGIN_REFUSED": 403,
     "ENGINE_BUSY": 409,
     "CANCELLED": 409,
     "ACTIVE_GENERATION_LIMIT": 429,
@@ -34,6 +36,7 @@ STATUS_BY_CODE: dict[str, int] = {
 PHRASES: dict[int, str] = {
     400: "Bad Request",
     401: "Unauthorized",
+    403: "Forbidden",
     404: "Not Found",
     409: "Conflict",
     429: "Too Many Requests",

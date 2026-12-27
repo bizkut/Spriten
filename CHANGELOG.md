@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New: a gallery page at the server's address. See and play everything in a project, download files, pick sprite variants, follow and cancel jobs, and delete assets or whole projects.
+- Security: requests from other websites open in your browser are refused when they would change something. Use `allowed_hosts` under `[server]` if you reach Spriten through your own host name.
 - Changed: short sounds and music now use the local model first if it is downloaded. Looping ambience still uses Codex first; the new `ambience` setting controls its order.
 - Changed: looping ambience from the local model is less muffled, but some takes have hiss. Codex remains the better choice for ambience.
 - Fixed: the error of a failed Codex sound could show the Sound plugin's private task ID.
