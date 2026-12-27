@@ -24,6 +24,8 @@ header {
 header h1 { align-self: center; }
 .field { display: grid; gap: .15rem; color: var(--soft); font-size: .8rem; }
 .grow { flex: 1 1 12rem; max-width: 24rem; }
+main[inert] { opacity: .35; }
+button:disabled { opacity: .5; cursor: default; }
 main { padding: 1rem 1.25rem 3rem; display: grid; gap: 1rem; }
 
 button, select, input, .button {

@@ -258,13 +258,22 @@ async function copy(text) {
   }
 }
 
+/** While another project loads, the old one's content is still there: nothing in it may be used. */
+function lock(on) {
+  document.querySelector("main").inert = on;
+  $("delete-project").disabled = on;
+}
+
+const madeAt = (project) => new Date(project.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
 let timer, asked = 0;
 async function refresh() {
   clearTimeout(timer);
   const turn = ++asked;
+  const wanted = decodeURIComponent(location.hash.slice(1)) || state.project;
+  if (wanted !== state.project) lock(true);
   try {
     const { projects } = await api("/v1/projects");
-    const wanted = decodeURIComponent(location.hash.slice(1)) || state.project;
     const project = projects.find((p) => p.id === wanted) ?? projects[0];
     const data = project && (await api(`/v1/projects/${encodeURIComponent(project.id)}/gallery`));
     if (turn !== asked) return; // a newer refresh is on its way
@@ -275,10 +284,10 @@ async function refresh() {
     if ($("project").dataset.list !== list) {
       $("project").dataset.list = list;
       const twin = (p) => projects.some((other) => other !== p && other.name === p.name);
-      const made = (p) => new Date(p.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-      $("project").replaceChildren(...projects.map((p) => el("option", { value: p.id }, twin(p) ? `${p.name} · ${made(p)}` : p.name)));
+      $("project").replaceChildren(...projects.map((p) => el("option", { value: p.id }, twin(p) ? `${p.name} · ${madeAt(p)}` : p.name)));
     }
     $("project").value = project?.id ?? "";
+    if (project && project.id !== wanted) history.replaceState(null, "", `#${encodeURIComponent(project.id)}`);
     $("delete-project").hidden = !project;
     if (data) draw();
     else {
@@ -286,6 +295,7 @@ async function refresh() {
       $("empty").hidden = false;
       $("empty").textContent = "No projects yet. Ask your agent to create one.";
     }
+    lock(false);
     if (message.dataset.lost) { delete message.dataset.lost; message.textContent = ""; }
   } catch (error) {
     if (turn !== asked) return;
@@ -296,12 +306,17 @@ async function refresh() {
   timer = setTimeout(refresh, busy ? 2000 : 10000);
 }
 
-$("project").addEventListener("change", (event) => { location.hash = encodeURIComponent(event.target.value); });
+$("project").addEventListener("change", (event) => {
+  lock(true);
+  location.hash = encodeURIComponent(event.target.value);
+  refresh();
+});
 $("search").addEventListener("input", (event) => { state.search = event.target.value; if (state.data) drawGrid(); });
 $("delete-project").addEventListener("click", async () => {
   const { project, items } = state.data;
+  if ($("project").value !== project.id) return; // never delete another project than the one named above
   const count = items.length === 1 ? "1 asset" : `${items.length} assets`;
-  if (!(await confirmDelete(`Delete the project “${project.name}”?`, `Its style and ${count} are removed from your disk. This cannot be undone.`))) return;
+  if (!(await confirmDelete(`Delete the project “${project.name}”?`, `Created ${madeAt(project)} (${project.id}). Its style and ${count} are removed from your disk. This cannot be undone.`))) return;
   await change(async () => {
     await api(`/v1/projects/${encodeURIComponent(project.id)}`, "DELETE");
     history.replaceState(null, "", location.pathname);
