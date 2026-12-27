@@ -260,7 +260,9 @@ use Codex. `skippedEngines` in a result says why an earlier engine was not used.
   seen: "short wooden thud with a metal rattle", not "chest". `durationSeconds` is the
   longest length (0.3–30, default 2); silence is trimmed, so results are often shorter.
   Ask for 2–4 variations of sounds that repeat, such as footsteps and hits.
-- `loop=true` makes seamless ambience of exactly 2–60 s (rain, wind, a campfire).
+- `loop=true` makes seamless ambience of exactly 2–60 s (rain, wind, a campfire). Prefer
+  `codex-sound` for these: `local-audio` ambience can hiss or sound muffled. If only the
+  local model is available, make 3–4 variations and let the user pick.
 - Every variation has `formats.wav|flac|ogg` with `path` and `url`. Use OGG or WAV in games.
 - On `CONTENT_BLOCKED`, do not retry with another engine: describe a different sound.
 - You cannot hear the results. Tell the user which files to listen to.

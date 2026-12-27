@@ -157,6 +157,7 @@ allow_metered = true
 - The local engine is fine for simple single objects, such as a potion or a chest. It is clearly weaker than Codex at characters and backgrounds, can misread prompts for effect elements, and can't follow layout guides. Use Codex for animations, item packs and effects.
 - AI results vary. Failed images are detected and retried once, but look at the previews before you ship them.
 - Sounds and music are checked for silence, length and clean loops, but not for how they sound. Listen before you ship them.
+- In a small listening test, the local model matched Codex for short sounds but not for looping ambience: its campfires had hiss or sounded muffled. Prefer Codex for ambience, or make several variations and pick one.
 - Music is instrumental only.
 - No 3D models and no video-based animation.
 

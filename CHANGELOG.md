@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Improved: looping ambience from the local model is crisper; a campfire sounded muffled.
+- Changed: looping ambience from the local model is less muffled, but some takes have hiss. Codex remains the better choice for ambience.
 - Fixed: the error of a failed Codex sound could show the Sound plugin's private task ID.
 
 ## 0.2.0 (2026-12-27)
