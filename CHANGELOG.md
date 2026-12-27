@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-27)
 
 - New: a gallery page at the server's address. See and play everything in a project, download files, pick sprite variants, follow and cancel jobs, and delete assets or whole projects.
 - Security: requests from other websites open in your browser are refused when they would change something. Use `allowed_hosts` under `[server]` if you reach Spriten through your own host name.

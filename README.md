@@ -66,7 +66,7 @@ Change the order with `sound`, `ambience` and `music` under `[engines]`, or pass
 ```sh
 git clone https://github.com/bizkut/Spriten.git
 cd Spriten
-git checkout v0.2.0     # a released version; skip this for the newest changes
+git checkout v0.3.0     # a released version; skip this for the newest changes
 uv sync --locked
 uv run spriten doctor   # checks the setup and your engines
 uv run spriten serve    # leave this running
