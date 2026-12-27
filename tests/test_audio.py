@@ -127,6 +127,23 @@ def test_fallback_only_when_nothing_was_made(tmp_path):
         svc.stop()
 
 
+def test_refusal_by_codex_is_not_sent_to_the_local_model(tmp_path):
+    refusal = {"type": "item.completed", "item": {"type": "agent_message", "text": f"I can't help with that. {LINK}"}}
+    codex, local = _codex(tmp_path, [refusal]), FakeAudio("local-audio")
+    codex.health = lambda: {"ok": True}
+    svc = _service(tmp_path, codex, local)
+    try:
+        pid = svc.create_project({"name": "p"})["id"]
+        doc = _finished(svc.get_sound, svc.generate_sound({"projectId": pid, "prompt": "x"})["soundId"])
+        song = _finished(svc.get_music, svc.generate_music({"projectId": pid, "prompt": "x"})["musicId"])
+        for failed in (doc, song):
+            assert failed["status"] == "failed" and "I can't help with that" in failed["error"]["message"]
+            assert "TOPSECRET" not in json.dumps(failed)
+        assert local.requests == []
+    finally:
+        svc.stop()
+
+
 def test_private_projects_never_use_codex(tmp_path):
     codex, local = FakeAudio("codex-sound"), FakeAudio("local-audio")
     svc = _service(tmp_path, codex, local)
@@ -243,7 +260,7 @@ def test_codex_sound_saves_the_wav(tmp_path, monkeypatch):
         ([_tool([{"type": "text", "text": "resource_exhausted"}])], 0, "RATE_LIMITED"),
         ([_tool([{"type": "text", "text": f"status unknown, see {LINK}"}])], 0, "ENGINE_ERROR"),
         ([_tool([_file(link="https://evil.example/x?sig=TOPSECRET")])], 0, "INVALID_OUTPUT"),
-        ([], 0, "ENGINE_UNAVAILABLE"),
+        ([], 0, "ENGINE_ERROR"),
         ([{"type": "turn.failed", "error": {"message": "You've hit your usage limit"}}], 1, "RATE_LIMITED"),
         ([{"type": "error", "message": "401 Unauthorized"}], 1, "PROVIDER_AUTH"),
     ],

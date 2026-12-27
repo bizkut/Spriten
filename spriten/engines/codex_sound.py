@@ -49,7 +49,7 @@ def _short(text: str) -> str:
 
 def parse_events(stdout: str) -> dict[str, Any]:
     """Read `codex exec --json` output: the WAV link, what the Sound tool said, and tokens used."""
-    out: dict[str, Any] = {"url": None, "called": False, "tool_text": "", "error": "", "tokens": None}
+    out: dict[str, Any] = {"url": None, "called": False, "tool_text": "", "error": "", "reply": "", "tokens": None}
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -63,6 +63,8 @@ def parse_events(stdout: str) -> dict[str, Any]:
         elif kind == "turn.completed":
             usage = event.get("usage") or {}
             out["tokens"] = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+        elif kind == "item.completed" and item.get("type") == "agent_message":
+            out["reply"] = str(item.get("text") or "")
         elif (
             kind == "item.completed"
             and item.get("type") == "mcp_tool_call"
@@ -214,8 +216,9 @@ class CodexSoundEngine:
             )
         if proc.returncode != 0:
             return map_failure(proc.returncode, _short(result["error"] or proc.stderr[-600:]))
+        # Possibly a refusal by the agent itself, so no other engine may take over.
         return EngineError(
-            "ENGINE_UNAVAILABLE",
-            "Codex did not use its Sound tool",
-            hint="Check that the Sound plugin works in Codex; it needs a paid ChatGPT plan.",
+            "ENGINE_ERROR",
+            f"Codex did not use its Sound tool: {_short(result['reply']) or 'no reason given'}",
+            hint="If this is a refusal, describe a different sound. Otherwise check the Sound plugin in Codex.",
         )
