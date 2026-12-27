@@ -250,7 +250,8 @@ defaults to built-in style materials or the newest compatible custom pack).
 
 ## Step 8 — sound effects and music
 
-Engines, tried in the configured order: `codex-sound` (Codex's Sound plugin, 20–40 s),
+Default order: local first for short sounds and music, Codex first for looping ambience.
+Engines: `codex-sound` (Codex's Sound plugin, 20–40 s),
 `local-audio` (Stable Audio 3 on this Mac, about 5 s; needs `pull_model("audio")` once)
 and, for music only, `procedural-synth` (simple synthesizer). `localOnly` projects never
 use Codex. `skippedEngines` in a result says why an earlier engine was not used.

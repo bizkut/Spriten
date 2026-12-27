@@ -16,8 +16,10 @@ fallback = ["codex-cli", "local-mlx"]
 # Sound effects and music, tried in this order. "codex-sound" uses the Sound plugin of
 # the Codex CLI; "local-audio" needs a download first: pull_model with model "audio".
 # "procedural-synth" is a simple built-in synthesizer for music.
-sound = ["codex-sound", "local-audio"]
-music = ["codex-sound", "local-audio", "procedural-synth"]
+# "ambience" is for looping sounds, where Codex is clearly better.
+sound = ["local-audio", "codex-sound"]
+ambience = ["codex-sound", "local-audio"]
+music = ["local-audio", "codex-sound", "procedural-synth"]
 # "agy-cli" (Google Antigravity) can be added to `image` too. Its image quota is small.
 # Paid image engines "openai-api" and "opencode-api" can be added to `image`. They run
 # only for projects that choose them, or by default when listed first.

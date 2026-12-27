@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: short sounds and music now use the local model first if it is downloaded. Looping ambience still uses Codex first; the new `ambience` setting controls its order.
 - Changed: looping ambience from the local model is less muffled, but some takes have hiss. Codex remains the better choice for ambience.
 - Fixed: the error of a failed Codex sound could show the Sound plugin's private task ID.
 

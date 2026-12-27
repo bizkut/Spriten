@@ -273,13 +273,28 @@ def test_codex_sound_failures(tmp_path, events, code, expected):
     assert exc.value.code == expected and "TOPSECRET" not in str(exc.value.to_dict())
 
 
-def test_shared_config_uses_codex_then_local_and_rejects_typos(tmp_path):
+def test_ambience_has_its_own_engine_order(tmp_path):
+    codex, local = FakeAudio("codex-sound"), FakeAudio("local-audio")
+    svc = _service(tmp_path, local, codex)
+    svc.config = replace(svc.config, engines=replace(svc.config.engines, ambience=("codex-sound", "local-audio")))
+    try:
+        pid = svc.create_project({"name": "p"})["id"]
+        for loop, engine in ((False, "local-audio"), (True, "codex-sound")):
+            doc = _finished(svc.get_sound, svc.generate_sound({"projectId": pid, "prompt": "fire", "loop": loop})["soundId"])
+            assert doc["variations"][0]["engine"] == engine
+        assert "ambience" in svc.list_audio_engines()[0]["roles"]
+    finally:
+        svc.stop()
+
+
+def test_shared_config_engine_order_and_typos(tmp_path):
     shared = Path(__file__).parent.parent / "spriten.toml"
     path = tmp_path / "spriten.toml"
     path.write_text(shared.read_text())
     cfg = load_config(path)
-    assert cfg.engines.sound == ("codex-sound", "local-audio")
-    assert cfg.engines.music == ("codex-sound", "local-audio", "procedural-synth")
+    assert cfg.engines.sound == ("local-audio", "codex-sound")
+    assert cfg.engines.ambience == ("codex-sound", "local-audio")
+    assert cfg.engines.music == ("local-audio", "codex-sound", "procedural-synth")
     assert "codex-sound" in cfg.engines.remote_engines
     path.write_text('[engines]\nsound = ["codex-cli"]\n')
     with pytest.raises(ConfigError, match="codex-cli"):

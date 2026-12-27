@@ -34,6 +34,10 @@ class AudioMixin:
                     engine.free_memory = self._unload_image_model
             return engine
 
+    def _audio_order(self) -> dict[str, tuple[str, ...]]:
+        engines = self.config.engines
+        return {"sound": engines.sound, "ambience": engines.ambience or engines.sound, "music": engines.music}
+
     def _unload_image_model(self) -> None:
         unload = getattr(self._engines.get("local-mlx"), "unload", None)
         if unload is not None:
@@ -48,7 +52,7 @@ class AudioMixin:
         self, role: str, project: dict[str, Any], requested: str | None, seconds: float
     ) -> tuple[list[str], list[str]]:
         """Engines that can do this now, best first, and why the others cannot."""
-        configured = self.config.engines.sound if role == "sound" else self.config.engines.music
+        configured = self._audio_order()[role]
         if requested and requested not in configured:
             raise v.invalid("engine", f"must be one of: {', '.join(configured) or 'none configured'}")
         usable: list[str] = []
@@ -99,15 +103,15 @@ class AudioMixin:
             return raw
 
     def list_audio_engines(self) -> list[dict[str, Any]]:
-        engines = self.config.engines
+        order = self._audio_order()
         out = []
-        for name in dict.fromkeys((*engines.sound, *engines.music)):
+        for name in dict.fromkeys(name for names in order.values() for name in names):
             engine = self._audio_engine(name)
             out.append(
                 {
                     "name": name,
-                    "roles": [r for r, names in (("sound", engines.sound), ("music", engines.music)) if name in names],
-                    "remote": name in engines.remote_engines,
+                    "roles": [role for role, names in order.items() if name in names],
+                    "remote": name in self.config.engines.remote_engines,
                     "maxSeconds": engine.max_seconds,
                     "health": self._engine_health(name, engine),
                 }
@@ -131,7 +135,7 @@ class AudioMixin:
         requested = v.get_str(p, "engine", max_len=64)
         request_id = v.parse_request_id(p.get("requestId"))
         needed = sound_pipe.request_seconds(float(seconds), loop)
-        engines, skipped = self._audio_candidates("sound", project, requested, needed)
+        engines, skipped = self._audio_candidates("ambience" if loop else "sound", project, requested, needed)
         sound_id = "snd_" + uuid.uuid4().hex[:12]
         return self._enqueue_asset_job(
             kind="sound",

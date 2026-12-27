@@ -49,7 +49,7 @@ Spriten itself has no credits or subscription. Codex images count towards your C
 
 ### Sounds and music
 
-These are tried in order; the first one that is set up is used.
+Short sounds and music use the local model if you downloaded it, then Codex. Looping ambience uses Codex first, because it sounds better there. The synthesizer is the last resort for music.
 
 | Engine | Needs | Speed | Runs offline |
 |---|---|---|---|
@@ -59,7 +59,7 @@ These are tried in order; the first one that is set up is used.
 
 `local-audio` runs Stable Audio 3. **Powered by Stability AI.** Its [license](https://huggingface.co/stabilityai/stable-audio-3-medium/blob/main/LICENSE.md) is separate from Spriten's: free if you earn less than US$1 million a year, and commercial use needs a [free registration](https://stability.ai/community-license). You own what you make with it. Codex sounds carry an inaudible SynthID watermark.
 
-Change the order with `sound` and `music` under `[engines]`, or pass `engine` with a single request.
+Change the order with `sound`, `ambience` and `music` under `[engines]`, or pass `engine` with a single request.
 
 ## Get started
 

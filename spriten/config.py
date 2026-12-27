@@ -17,6 +17,7 @@ REMOTE_ENGINES = ("codex-cli", "codex-sound", "agy-cli", "claude-api", "claude-c
 METERED_ENGINES = ("claude-api", "openai-api", "opencode-api")
 AUDIO_ENGINES = {
     "sound": ("codex-sound", "local-audio"),
+    "ambience": ("codex-sound", "local-audio"),
     "music": ("codex-sound", "local-audio", "procedural-synth"),
 }
 
@@ -85,6 +86,7 @@ class EnginesConfig:
     fallback: tuple[str, ...] = ("codex-cli", "local-mlx")
     # Tried in this order.
     sound: tuple[str, ...] = ()
+    ambience: tuple[str, ...] = ()  # looping sounds; empty: same as sound
     music: tuple[str, ...] = ("procedural-synth",)
     allow_metered: bool = False
     remote_engines: tuple[str, ...] = REMOTE_ENGINES
@@ -242,6 +244,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         image=tuple(eng_raw.get("image", defaults.image)),
         fallback=tuple(eng_raw.get("fallback", defaults.fallback)),
         sound=_audio_engines(eng_raw, "sound"),
+        ambience=_audio_engines(eng_raw, "ambience"),
         music=_audio_engines(eng_raw, "music"),
         allow_metered=bool(eng_raw.get("allow_metered", defaults.allow_metered)),
         # The built-in ones stay remote whatever the file says.

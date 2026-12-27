@@ -75,7 +75,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     # Sounds are optional: reported, but not needed for an OK.
     audio: dict[str, Any] = {}
-    for name in dict.fromkeys((*cfg.engines.sound, *cfg.engines.music)):
+    for name in dict.fromkeys((*cfg.engines.sound, *cfg.engines.ambience, *cfg.engines.music)):
         audio[name] = get_audio_engine(name, cfg).health()
     report["checks"]["audio"] = audio
 
